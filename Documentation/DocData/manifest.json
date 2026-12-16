@@ -1,0 +1,931 @@
+{
+  "schemaVersion": 1,
+  "name": "CyNDL",
+  "version": "0.3.0",
+  "defaultLocale": "en",
+  "locales": [
+    {
+      "code": "en",
+      "label": "English"
+    },
+    {
+      "code": "fr",
+      "label": "Français"
+    }
+  ],
+  "aliases": {},
+  "pages": [
+    {
+      "id": "diagnosis",
+      "title": "Diagnose an image",
+      "description": "Isolate model, material, temporal and performance problems.",
+      "section": "Manual",
+      "parent": "overview",
+      "order": 7,
+      "revision": "1",
+      "locale": "en",
+      "html": "<h2 id=\"image\">Start with a fixed view<a class=\"heading-anchor\" href=\"#/en/diagnosis/image\" aria-label=\"Link to Start with a fixed view\">#</a></h2><table>\n<thead>\n<tr>\n<th>Symptom</th>\n<th>First check</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Very dark diffuse surfaces</td>\n<td>Check depth sign and remove any second albedo multiplication.</td>\n</tr>\n<tr>\n<td>Excessive brightness near lights</td>\n<td>Remove primary emission from targets and direct light from the guide.</td>\n</tr>\n<tr>\n<td>Ghosts after a cut</td>\n<td>Reset history and check the sign of motion vectors.</td>\n</tr>\n<tr>\n<td>Flicker only while learning</td>\n<td>Freeze weights and compare identical poses before adjusting temporal filtering.</td>\n</tr>\n<tr>\n<td>Wrong weights or rejected upload</td>\n<td>Match preset, bounds, mode, direction and quality profile.</td>\n</tr>\n<tr>\n<td>Missing SPIR-V</td>\n<td>With embedding off, distribute the matching shader directory and set <code>VkOptions::shaderDirectory</code>.</td>\n</tr>\n</tbody></table>\n<h2 id=\"time\">Compare the same work<a class=\"heading-anchor\" href=\"#/en/diagnosis/time\" aria-label=\"Link to Compare the same work\">#</a></h2><p>Measure primary visibility, training rays, updates and inference separately. In <code>docs/comparaison-pt.csv</code>, <code>pt16_ms</code> covers full-frame path tracing at 16 samples per pixel. <code>online_total_ms</code> includes targets and updates. <code>baked_ms</code> uses frozen weights. The older <code>trace_ms</code> in <code>docs/benchmarks.csv</code> covers only sparse training paths. Compare image errors and timing together.</p>\n",
+      "text": "Start with a fixed view # Symptom First check Very dark diffuse surfaces Check depth sign and remove any second albedo multiplication. Excessive brightness near lights Remove primary emission from targets and direct light from the guide. Ghosts after a cut Reset history and check the sign of motion vectors. Flicker only while learning Freeze weights and compare identical poses before adjusting temporal filtering. Wrong weights or rejected upload Match preset, bounds, mode, direction and quality profile. Missing SPIR-V With embedding off, distribute the matching shader directory and set VkOptions::shaderDirectory . Compare the same work # Measure primary visibility, training rays, updates and inference separately. In docs/comparaison-pt.csv , pt16_ms covers full-frame path tracing at 16 samples per pixel. online_total_ms includes targets and updates. baked_ms uses frozen weights. The older trace_ms in docs/benchmarks.csv covers only sparse training paths. Compare image errors and timing together.",
+      "headings": [
+        {
+          "id": "image",
+          "text": "Start with a fixed view",
+          "level": 2
+        },
+        {
+          "id": "time",
+          "text": "Compare the same work",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "image",
+          "start": 26,
+          "end": 621
+        },
+        {
+          "anchor": "time",
+          "start": 646,
+          "end": 1010
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [],
+      "kind": "guide"
+    },
+    {
+      "id": "guided",
+      "title": "Moving cameras and indirect light",
+      "description": "Connect diffuse probes, reflection guides, GTAO and SSGI.",
+      "section": "Manual",
+      "parent": "quality",
+      "order": 5,
+      "revision": "1",
+      "locale": "en",
+      "html": "<h2 id=\"inputs\">Separate direct and indirect diffuse light<a class=\"heading-anchor\" href=\"#/en/guided/inputs\" aria-label=\"Link to Separate direct and indirect diffuse light\">#</a></h2><p>Enable <code>separate</code>, <code>guided</code> and <code>stableDiffuse</code>. Supply a direct diffuse RGB value for every new training sample, already included in its total diffuse target. An optional <code>IndirectGuide</code> per pixel supplies indirect irradiance divided by π for a white diffuse surface, plus confidence. Exclude direct light and visible emission. Set confidence to zero when probes are unavailable.</p>\n<p>The host owns the probe grid. Hiding surfaces behind the camera can still influence its estimate. If the stored diffuse estimate drifts, freeze network updates and probe updates together to isolate the cause.</p>\n<h2 id=\"history\">Reproject a moving highlight<a class=\"heading-anchor\" href=\"#/en/guided/history\" aria-label=\"Link to Reproject a moving highlight\">#</a></h2><p>In <code>QualitySurface</code>, motion is previous UV minus current UV. For guided temporal reconstruction, supply a separate <code>QualityFrame::reconstructed</code> buffer. The optional <code>ReflectionGuide</code> adds the displacement of the reflected image relative to the primary surface motion. Use one 16-byte entry per 2 × 2 block, anchored at its top left and rounded up at the edges. Call <code>resetHistory()</code> on a cut or incompatible projection.</p>\n<h2 id=\"screen\">Compare screen effects<a class=\"heading-anchor\" href=\"#/en/guided/screen\" aria-label=\"Link to Compare screen effects\">#</a></h2><p>On Vulkan, set <code>gtao</code> for contact darkening or <code>ssgi</code> for nearby diffuse colour transfer. Both are off by default. Supply <code>screenOutput</code> with one Pixel per output pixel, and <code>pixelSpread = 2 * tan(verticalFovRadians / 2) / height</code>. The default radius is 0.45 scene units. Preserve the base HDR and reconstructed buffers for comparison.</p>\n<p>In a compatible RayXel game profile, use F1 and F2 independently. With an effect enabled, Tab compares the same frame before and after the correction. Move the divider with the right mouse button. Watch the floor as a coloured wall leaves the frame. The local bounce can disappear because the wall is no longer visible.</p>\n",
+      "text": "Separate direct and indirect diffuse light # Enable separate , guided and stableDiffuse . Supply a direct diffuse RGB value for every new training sample, already included in its total diffuse target. An optional IndirectGuide per pixel supplies indirect irradiance divided by π for a white diffuse surface, plus confidence. Exclude direct light and visible emission. Set confidence to zero when probes are unavailable. The host owns the probe grid. Hiding surfaces behind the camera can still influence its estimate. If the stored diffuse estimate drifts, freeze network updates and probe updates together to isolate the cause. Reproject a moving highlight # In QualitySurface , motion is previous UV minus current UV. For guided temporal reconstruction, supply a separate QualityFrame::reconstructed buffer. The optional ReflectionGuide adds the displacement of the reflected image relative to the primary surface motion. Use one 16-byte entry per 2 × 2 block, anchored at its top left and rounded up at the edges. Call resetHistory() on a cut or incompatible projection. Compare screen effects # On Vulkan, set gtao for contact darkening or ssgi for nearby diffuse colour transfer. Both are off by default. Supply screenOutput with one Pixel per output pixel, and pixelSpread = 2 * tan(verticalFovRadians / 2) / height . The default radius is 0.45 scene units. Preserve the base HDR and reconstructed buffers for comparison. In a compatible RayXel game profile, use F1 and F2 independently. With an effect enabled, Tab compares the same frame before and after the correction. Move the divider with the right mouse button. Watch the floor as a coloured wall leaves the frame. The local bounce can disappear because the wall is no longer visible.",
+      "headings": [
+        {
+          "id": "inputs",
+          "text": "Separate direct and indirect diffuse light",
+          "level": 2
+        },
+        {
+          "id": "history",
+          "text": "Reproject a moving highlight",
+          "level": 2
+        },
+        {
+          "id": "screen",
+          "text": "Compare screen effects",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "inputs",
+          "start": 45,
+          "end": 628
+        },
+        {
+          "anchor": "history",
+          "start": 660,
+          "end": 1073
+        },
+        {
+          "anchor": "screen",
+          "start": 1099,
+          "end": 1747
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [],
+      "kind": "guide"
+    },
+    {
+      "id": "overview",
+      "title": "Lighting a frame",
+      "description": "Choose a model and compare reflections against a path-traced image.",
+      "section": "Manual",
+      "order": 0,
+      "revision": "1",
+      "locale": "en",
+      "html": "<h2 id=\"choose\">Which model fits the scene?<a class=\"heading-anchor\" href=\"#/en/overview/choose\" aria-label=\"Link to Which model fits the scene?\">#</a></h2><p>CyNDL takes the first visible surface of each pixel and estimates how light reaches it. The renderer supplies visibility. During training it also supplies lighting samples. Once frozen, the model can shade new frames without requesting more training paths.</p>\n<ul>\n<li>For a first integration, <a href=\"#/en/quickstart/example\">train the classic model on the CPU</a>.</li>\n<li>For a static level with varying sun and lamps, <a href=\"#/en/weights/bake\">bake a conditioned model</a>.</li>\n<li>For glass, <a href=\"#/en/quality/profiles\">split reflection and transmission from diffuse lighting</a>.</li>\n<li>For a moving camera, <a href=\"#/en/guided/inputs\">use a diffuse guide and reconstruction</a>.</li>\n</ul>\n<h2 id=\"compare\">Look at the reflected sphere<a class=\"heading-anchor\" href=\"#/en/overview/compare\" aria-label=\"Link to Look at the reflected sphere\">#</a></h2><p>Move the divider across the tall metallic panel. Compare its reflection of the glass sphere and the bright patch near the floor. The two-network result estimates the broad colour changes but loses some detail inside the reflection. The reference uses 512 samples per pixel and OIDN. These two 512 × 512 images show the same RayXel Showcase view.</p>\n<figure data-cydoc-module=\"image\" data-cydoc-id=\"showcase\" data-config=\"{&quot;id&quot;:&quot;showcase&quot;,&quot;src&quot;:&quot;assets/images/showcase.png&quot;,&quot;compare&quot;:&quot;assets/images/reference.png&quot;,&quot;alt&quot;:&quot;RayXel Showcase with two CyNDL networks and a path-traced reference&quot;,&quot;controls&quot;:&quot;minimal&quot;,&quot;labels&quot;:[&quot;CyNDL&quot;,&quot;Ref. 512 + OIDN&quot;]}\"><img src=\"assets/images/showcase.png\" alt=\"RayXel Showcase with two CyNDL networks and a path-traced reference\" loading=\"lazy\" decoding=\"async\"></figure>",
+      "text": "Which model fits the scene? # CyNDL takes the first visible surface of each pixel and estimates how light reaches it. The renderer supplies visibility. During training it also supplies lighting samples. Once frozen, the model can shade new frames without requesting more training paths. For a first integration, train the classic model on the CPU . For a static level with varying sun and lamps, bake a conditioned model . For glass, split reflection and transmission from diffuse lighting . For a moving camera, use a diffuse guide and reconstruction . Look at the reflected sphere # Move the divider across the tall metallic panel. Compare its reflection of the glass sphere and the bright patch near the floor. The two-network result estimates the broad colour changes but loses some detail inside the reflection. The reference uses 512 samples per pixel and OIDN. These two 512 × 512 images show the same RayXel Showcase view.",
+      "headings": [
+        {
+          "id": "choose",
+          "text": "Which model fits the scene?",
+          "level": 2
+        },
+        {
+          "id": "compare",
+          "text": "Look at the reflected sphere",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "choose",
+          "start": 30,
+          "end": 553
+        },
+        {
+          "anchor": "compare",
+          "start": 585,
+          "end": 930
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [
+        "assets/images/showcase.png",
+        "assets/images/reference.png"
+      ],
+      "links": [
+        "#/en/quickstart/example",
+        "#/en/weights/bake",
+        "#/en/quality/profiles",
+        "#/en/guided/inputs"
+      ],
+      "kind": "guide"
+    },
+    {
+      "id": "quality",
+      "title": "Glass and reflections",
+      "description": "Choose one or two networks and preserve transmitted light.",
+      "section": "Manual",
+      "parent": "overview",
+      "order": 4,
+      "revision": "1",
+      "locale": "en",
+      "html": "<h2 id=\"profiles\">Choose the output layout<a class=\"heading-anchor\" href=\"#/en/quality/profiles\" aria-label=\"Link to Choose the output layout\">#</a></h2><p>The classic model predicts diffuse and specular lighting. For a third RGB component, transmission, include <code>&lt;cyndl/quality.hpp&gt;</code> and use <code>QualityModel</code> with <code>Mode::OnlineLive</code>.</p>\n<table>\n<thead>\n<tr>\n<th>QualityConfig</th>\n<th>Outputs</th>\n<th>Snapshot</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Default</td>\n<td>One network with nine channels</td>\n<td>v3</td>\n</tr>\n<tr>\n<td><code>separate = true</code></td>\n<td>Three diffuse channels and six for reflection and transmission</td>\n<td>v3</td>\n</tr>\n<tr>\n<td>Also <code>guided = true</code></td>\n<td>Six direct/indirect diffuse channels and six for reflection and transmission</td>\n<td>v4</td>\n</tr>\n<tr>\n<td>Also <code>stableDiffuse = true</code></td>\n<td>The diffuse network omits view direction</td>\n<td>v5</td>\n</tr>\n</tbody></table>\n<p>Load with <code>QualityModel::load(path, expected)</code>. Preserve the seed, split, transform and directional settings of the trained model.</p>\n<h2 id=\"targets\">Match rays and surfaces<a class=\"heading-anchor\" href=\"#/en/quality/targets\" aria-label=\"Link to Match rays and surfaces\">#</a></h2><p>Provide <code>QualitySurface</code> values with diffuse coefficient <code>kd</code>, normal-incidence reflectance <code>f0</code>, transmission tint <code>kt</code> and material properties. Each <code>QualitySample::pixel</code> refers to the same frame and surface. The light field contains shaded diffuse, specular and transmitted radiance without primary emission. Pass it to <code>train</code>. Use <code>infer</code> followed by <code>composite</code> to add emission once.</p>\n<h2 id=\"evaluate\">Check local details<a class=\"heading-anchor\" href=\"#/en/quality/evaluate\" aria-label=\"Link to Check local details\">#</a></h2><p>Freeze the weights and move the camera around a glass object. Examine the object and its reflection separately. A smaller error inside the reflection may coincide with a larger error on the metal panel. Compare at the same path count and exposure.</p>\n",
+      "text": "Choose the output layout # The classic model predicts diffuse and specular lighting. For a third RGB component, transmission, include <cyndl/quality.hpp> and use QualityModel with Mode::OnlineLive . QualityConfig Outputs Snapshot Default One network with nine channels v3 separate = true Three diffuse channels and six for reflection and transmission v3 Also guided = true Six direct/indirect diffuse channels and six for reflection and transmission v4 Also stableDiffuse = true The diffuse network omits view direction v5 Load with QualityModel::load(path, expected) . Preserve the seed, split, transform and directional settings of the trained model. Match rays and surfaces # Provide QualitySurface values with diffuse coefficient kd , normal-incidence reflectance f0 , transmission tint kt and material properties. Each QualitySample::pixel refers to the same frame and surface. The light field contains shaded diffuse, specular and transmitted radiance without primary emission. Pass it to train . Use infer followed by composite to add emission once. Check local details # Freeze the weights and move the camera around a glass object. Examine the object and its reflection separately. A smaller error inside the reflection may coincide with a larger error on the metal panel. Compare at the same path count and exposure.",
+      "headings": [
+        {
+          "id": "profiles",
+          "text": "Choose the output layout",
+          "level": 2
+        },
+        {
+          "id": "targets",
+          "text": "Match rays and surfaces",
+          "level": 2
+        },
+        {
+          "id": "evaluate",
+          "text": "Check local details",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "profiles",
+          "start": 27,
+          "end": 652
+        },
+        {
+          "anchor": "targets",
+          "start": 679,
+          "end": 1056
+        },
+        {
+          "anchor": "evaluate",
+          "start": 1079,
+          "end": 1326
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [],
+      "kind": "guide"
+    },
+    {
+      "id": "quickstart",
+      "title": "Build and run on CPU",
+      "description": "Build against CyNNL 0.4.0 and produce 14,400 HDR pixels.",
+      "section": "Manual",
+      "parent": "overview",
+      "order": 1,
+      "revision": "1",
+      "locale": "en",
+      "html": "<h2 id=\"build\">Build from a clean directory<a class=\"heading-anchor\" href=\"#/en/quickstart/build\" aria-label=\"Link to Build from a clean directory\">#</a></h2><p>Use a C++20 toolchain, CMake 3.23 or later, Git and Ninja. Put both repositories side by side. The current source checks for CyNNL 0.4.0 exactly. Use a separate dependency checkout if you also work on CyNNL.</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>sh</span><button type=\"button\" data-copy-code>Copy</button></div><pre><code class=\"language-bash\"><span class=\"code-line\" id=\"L1\" data-line=\"1\"><span class=\"token function\">git</span> clone https://github.com/MrMybal/CyNNL.git</span><span class=\"code-line\" id=\"L2\" data-line=\"2\"><span class=\"token function\">git</span> <span class=\"token parameter variable\">-C</span> CyNNL checkout <span class=\"token parameter variable\">--detach</span> e2d1a90b2505ab5409361ef04d010060493e0131</span><span class=\"code-line\" id=\"L3\" data-line=\"3\"><span class=\"token function\">git</span> clone https://github.com/MrMybal/CyNDL.git</span><span class=\"code-line\" id=\"L4\" data-line=\"4\"><span class=\"token builtin class-name\">cd</span> CyNDL</span><span class=\"code-line\" id=\"L5\" data-line=\"5\">cmake <span class=\"token parameter variable\">-S</span> <span class=\"token builtin class-name\">.</span> <span class=\"token parameter variable\">-B</span> build/cpu <span class=\"token parameter variable\">-G</span> Ninja <span class=\"token parameter variable\">-DCMAKE_BUILD_TYPE</span><span class=\"token operator\">=</span>Release <span class=\"token parameter variable\">-DCYNDL_ENABLE_VULKAN</span><span class=\"token operator\">=</span>OFF <span class=\"token parameter variable\">-DCYNNL_DIR</span><span class=\"token operator\">=</span><span class=\"token punctuation\">..</span>/CyNNL</span><span class=\"code-line\" id=\"L6\" data-line=\"6\">cmake <span class=\"token parameter variable\">--build</span> build/cpu <span class=\"token parameter variable\">--parallel</span> <span class=\"token number\">2</span></span><span class=\"code-line\" id=\"L7\" data-line=\"7\">ctest --test-dir build/cpu --output-on-failure <span class=\"token parameter variable\">--parallel</span> <span class=\"token number\">1</span></span></code></pre></div><h2 id=\"example\">Shade the analytical scene<a class=\"heading-anchor\" href=\"#/en/quickstart/example\" aria-label=\"Link to Shade the analytical scene\">#</a></h2><p>Link a C++20 executable to <code>cyndl::core</code>. Each iteration supplies 216 supervised samples. The last call uses half the width and height for inference, then reconstructs a 160 × 90 image. The example prints the pixel count. Eight iterations illustrate the API and provide very limited training.</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copy</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"code-2-L1\" data-line=\"1\"><span class=\"token macro property\"><span class=\"token directive-hash\">#</span><span class=\"token directive keyword\">include</span> <span class=\"token string\">&lt;cyndl/core.hpp></span></span></span><span class=\"code-line\" id=\"code-2-L2\" data-line=\"2\"><span class=\"token macro property\"><span class=\"token directive-hash\">#</span><span class=\"token directive keyword\">include</span> <span class=\"token string\">&lt;cyndl/scene.hpp></span></span></span><span class=\"code-line\" id=\"code-2-L3\" data-line=\"3\"><span class=\"token macro property\"><span class=\"token directive-hash\">#</span><span class=\"token directive keyword\">include</span> <span class=\"token string\">&lt;iostream></span></span></span><span class=\"code-line\" id=\"code-2-L4\" data-line=\"4\"> </span><span class=\"code-line\" id=\"code-2-L5\" data-line=\"5\"><span class=\"token keyword\">int</span> <span class=\"token function\">main</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span> <span class=\"token punctuation\">{</span></span><span class=\"code-line\" id=\"code-2-L6\" data-line=\"6\">    <span class=\"token keyword\">const</span> cyndl<span class=\"token double-colon punctuation\">::</span>Extent size<span class=\"token punctuation\">{</span><span class=\"token number\">160</span><span class=\"token punctuation\">,</span> <span class=\"token number\">90</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L7\" data-line=\"7\">    <span class=\"token keyword\">const</span> <span class=\"token keyword\">auto</span> g <span class=\"token operator\">=</span> cyndl<span class=\"token double-colon punctuation\">::</span>scene<span class=\"token double-colon punctuation\">::</span><span class=\"token function\">gbuffer</span><span class=\"token punctuation\">(</span>size<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L8\" data-line=\"8\">    <span class=\"token keyword\">const</span> <span class=\"token keyword\">auto</span> light <span class=\"token operator\">=</span> cyndl<span class=\"token double-colon punctuation\">::</span>scene<span class=\"token double-colon punctuation\">::</span><span class=\"token function\">lighting</span><span class=\"token punctuation\">(</span><span class=\"token number\">0.5f</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L9\" data-line=\"9\">    cyndl<span class=\"token double-colon punctuation\">::</span>CpuNdlSession <span class=\"token function\">model</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">{</span>cyndl<span class=\"token double-colon punctuation\">::</span>Preset<span class=\"token double-colon punctuation\">::</span>Lite<span class=\"token punctuation\">}</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L10\" data-line=\"10\">    <span class=\"token keyword\">for</span> <span class=\"token punctuation\">(</span><span class=\"token keyword\">unsigned</span> frame <span class=\"token operator\">=</span> <span class=\"token number\">0</span><span class=\"token punctuation\">;</span> frame <span class=\"token operator\">&lt;</span> <span class=\"token number\">8</span><span class=\"token punctuation\">;</span> <span class=\"token operator\">++</span>frame<span class=\"token punctuation\">)</span> <span class=\"token punctuation\">{</span></span><span class=\"code-line\" id=\"code-2-L11\" data-line=\"11\">        <span class=\"token keyword\">const</span> <span class=\"token keyword\">auto</span> batch <span class=\"token operator\">=</span> cyndl<span class=\"token double-colon punctuation\">::</span>scene<span class=\"token double-colon punctuation\">::</span><span class=\"token function\">samples</span><span class=\"token punctuation\">(</span>g<span class=\"token punctuation\">,</span> light<span class=\"token punctuation\">,</span> <span class=\"token number\">216</span><span class=\"token punctuation\">,</span> frame<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L12\" data-line=\"12\">        model<span class=\"token punctuation\">.</span><span class=\"token function\">train</span><span class=\"token punctuation\">(</span>batch<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L13\" data-line=\"13\">    <span class=\"token punctuation\">}</span></span><span class=\"code-line\" id=\"code-2-L14\" data-line=\"14\">    <span class=\"token keyword\">const</span> <span class=\"token keyword\">auto</span> result <span class=\"token operator\">=</span> model<span class=\"token punctuation\">.</span><span class=\"token function\">renderLighting</span><span class=\"token punctuation\">(</span>size<span class=\"token punctuation\">,</span> g<span class=\"token punctuation\">,</span> light<span class=\"token punctuation\">,</span></span><span class=\"code-line\" id=\"code-2-L15\" data-line=\"15\">                                            <span class=\"token punctuation\">{</span>cyndl<span class=\"token double-colon punctuation\">::</span>Resolution<span class=\"token double-colon punctuation\">::</span>Half<span class=\"token punctuation\">,</span> <span class=\"token boolean\">true</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L16\" data-line=\"16\">    std<span class=\"token double-colon punctuation\">::</span>cout <span class=\"token operator\">&lt;&lt;</span> result<span class=\"token punctuation\">.</span>pixels<span class=\"token punctuation\">.</span><span class=\"token function\">size</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span> <span class=\"token operator\">&lt;&lt;</span> <span class=\"token string\">\" HDR pixels\\n\"</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L17\" data-line=\"17\">    <span class=\"token keyword\">return</span> result<span class=\"token punctuation\">.</span>pixels<span class=\"token punctuation\">.</span><span class=\"token function\">size</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span> <span class=\"token operator\">==</span> size<span class=\"token punctuation\">.</span><span class=\"token function\">count</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span> <span class=\"token operator\">?</span> <span class=\"token number\">0</span> <span class=\"token operator\">:</span> <span class=\"token number\">1</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L18\" data-line=\"18\"><span class=\"token punctuation\">}</span></span></code></pre></div><h2 id=\"next\">Replace the example data<a class=\"heading-anchor\" href=\"#/en/quickstart/next\" aria-label=\"Link to Replace the example data\">#</a></h2><p>Read <code>result.pixels[i].litHDR</code> for linear colour. The <code>true</code> flag also keeps the two predicted lobes in <code>result.split</code>. Replace the analytical scene with your <a href=\"#/en/surfaces/fields\">surface data and targets</a>.</p>\n",
+      "text": "Build from a clean directory # Use a C++20 toolchain, CMake 3.23 or later, Git and Ninja. Put both repositories side by side. The current source checks for CyNNL 0.4.0 exactly. Use a separate dependency checkout if you also work on CyNNL. sh Copy git clone https://github.com/MrMybal/CyNNL.git git -C CyNNL checkout --detach e2d1a90b2505ab5409361ef04d010060493e0131 git clone https://github.com/MrMybal/CyNDL.git cd CyNDL cmake -S . -B build/cpu -G Ninja -DCMAKE_BUILD_TYPE = Release -DCYNDL_ENABLE_VULKAN = OFF -DCYNNL_DIR = .. /CyNNL cmake --build build/cpu --parallel 2 ctest --test-dir build/cpu --output-on-failure --parallel 1 Shade the analytical scene # Link a C++20 executable to cyndl::core . Each iteration supplies 216 supervised samples. The last call uses half the width and height for inference, then reconstructs a 160 × 90 image. The example prints the pixel count. Eight iterations illustrate the API and provide very limited training. cpp Copy # include <cyndl/core.hpp> # include <cyndl/scene.hpp> # include <iostream> int main ( ) { const cyndl :: Extent size { 160 , 90 } ; const auto g = cyndl :: scene :: gbuffer ( size ) ; const auto light = cyndl :: scene :: lighting ( 0.5f ) ; cyndl :: CpuNdlSession model ( { cyndl :: Preset :: Lite } ) ; for ( unsigned frame = 0 ; frame < 8 ; ++ frame ) { const auto batch = cyndl :: scene :: samples ( g , light , 216 , frame ) ; model . train ( batch ) ; } const auto result = model . renderLighting ( size , g , light , { cyndl :: Resolution :: Half , true } ) ; std :: cout << result . pixels . size ( ) << \" HDR pixels\\n\" ; return result . pixels . size ( ) == size . count ( ) ? 0 : 1 ; } Replace the example data # Read result.pixels[i].litHDR for linear colour. The true flag also keeps the two predicted lobes in result.split . Replace the analytical scene with your surface data and targets . git clone https://github.com/MrMybal/CyNNL.git git -C CyNNL checkout --detach e2d1a90b2505ab5409361ef04d010060493e0131 git clone https://github.com/MrMybal/CyNDL.git cd CyNDL cmake -S . -B build/cpu -G Ninja -DCMAKE_BUILD_TYPE=Release -DCYNDL_ENABLE_VULKAN=OFF -DCYNNL_DIR=../CyNNL cmake --build build/cpu --parallel 2 ctest --test-dir build/cpu --output-on-failure --parallel 1 #include <cyndl/core.hpp> #include <cyndl/scene.hpp> #include <iostream> int main() { const cyndl::Extent size{160, 90}; const auto g = cyndl::scene::gbuffer(size); const auto light = cyndl::scene::lighting(0.5f); cyndl::CpuNdlSession model({cyndl::Preset::Lite}); for (unsigned frame = 0; frame < 8; ++frame) { const auto batch = cyndl::scene::samples(g, light, 216, frame); model.train(batch); } const auto result = model.renderLighting(size, g, light, {cyndl::Resolution::Half, true}); std::cout << result.pixels.size() << \" HDR pixels\\n\"; return result.pixels.size() == size.count() ? 0 : 1; }",
+      "headings": [
+        {
+          "id": "build",
+          "text": "Build from a clean directory",
+          "level": 2
+        },
+        {
+          "id": "example",
+          "text": "Shade the analytical scene",
+          "level": 2
+        },
+        {
+          "id": "next",
+          "text": "Replace the example data",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6",
+        "L7",
+        "code-2-L1",
+        "code-2-L2",
+        "code-2-L3",
+        "code-2-L4",
+        "code-2-L5",
+        "code-2-L6",
+        "code-2-L7",
+        "code-2-L8",
+        "code-2-L9",
+        "code-2-L10",
+        "code-2-L11",
+        "code-2-L12",
+        "code-2-L13",
+        "code-2-L14",
+        "code-2-L15",
+        "code-2-L16",
+        "code-2-L17",
+        "code-2-L18"
+      ],
+      "searchSections": [
+        {
+          "anchor": "build",
+          "start": 31,
+          "end": 632
+        },
+        {
+          "anchor": "example",
+          "start": 662,
+          "end": 1658
+        },
+        {
+          "anchor": "next",
+          "start": 1686,
+          "end": 1866
+        }
+      ],
+      "languages": [
+        "bash",
+        "cpp"
+      ],
+      "code": "git clone https://github.com/MrMybal/CyNNL.git\ngit -C CyNNL checkout --detach e2d1a90b2505ab5409361ef04d010060493e0131\ngit clone https://github.com/MrMybal/CyNDL.git\ncd CyNDL\ncmake -S . -B build/cpu -G Ninja -DCMAKE_BUILD_TYPE=Release -DCYNDL_ENABLE_VULKAN=OFF -DCYNNL_DIR=../CyNNL\ncmake --build build/cpu --parallel 2\nctest --test-dir build/cpu --output-on-failure --parallel 1\n#include <cyndl/core.hpp>\n#include <cyndl/scene.hpp>\n#include <iostream>\n\nint main() {\n    const cyndl::Extent size{160, 90};\n    const auto g = cyndl::scene::gbuffer(size);\n    const auto light = cyndl::scene::lighting(0.5f);\n    cyndl::CpuNdlSession model({cyndl::Preset::Lite});\n    for (unsigned frame = 0; frame < 8; ++frame) {\n        const auto batch = cyndl::scene::samples(g, light, 216, frame);\n        model.train(batch);\n    }\n    const auto result = model.renderLighting(size, g, light,\n                                            {cyndl::Resolution::Half, true});\n    std::cout << result.pixels.size() << \" HDR pixels\\n\";\n    return result.pixels.size() == size.count() ? 0 : 1;\n}",
+      "assets": [],
+      "links": [
+        "#/en/surfaces/fields"
+      ],
+      "kind": "guide"
+    },
+    {
+      "id": "surfaces",
+      "title": "Surface and light inputs",
+      "description": "Supply the G-buffer, train the lobes and compose linear HDR.",
+      "section": "Manual",
+      "parent": "overview",
+      "order": 2,
+      "revision": "1",
+      "locale": "en",
+      "html": "<h2 id=\"fields\">Prepare one GBuffer per pixel<a class=\"heading-anchor\" href=\"#/en/surfaces/fields\" aria-label=\"Link to Prepare one GBuffer per pixel\">#</a></h2><p>Include <code>&lt;cyndl/core.hpp&gt;</code>. Supply world position, positive linear depth, unit world normal and a unit vector from the surface to the eye. Use linear albedo and HDR emission. Check every component for finite values. At depth zero or below, only emission survives.</p>\n<p>Set <code>Config::bounds</code> around the scene. The network encodes position in this box. The optional contraction changes that mapping. Keep bounds and contraction fixed when you reuse weights.</p>\n<h2 id=\"compose\">Train without multiplying the material twice<a class=\"heading-anchor\" href=\"#/en/surfaces/compose\" aria-label=\"Link to Train without multiplying the material twice\">#</a></h2><p>Each classic <code>Sample</code> pairs a surface and light conditions with two RGB targets. Diffuse incident lighting already includes 1/π. Specular radiance excludes Fresnel at the first hit. Leave primary emission out of both targets. <code>compose</code> applies the surface response once.</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>text</span><button type=\"button\" data-copy-code>Copy</button></div><pre><code class=\"language-text\"><span class=\"code-line\" id=\"L1\" data-line=\"1\">F0 = lerp(0.04, albedo, metallic)</span><span class=\"code-line\" id=\"L2\" data-line=\"2\">F = F0 + (1 - F0) * (1 - saturate(dot(normal, view)))^5</span><span class=\"code-line\" id=\"L3\" data-line=\"3\">HDR = albedo * (1 - metallic) * diffuseIncident + F * specularRadiance + emissive</span></code></pre></div><h2 id=\"resolution\">Choose inference resolution<a class=\"heading-anchor\" href=\"#/en/surfaces/resolution\" aria-label=\"Link to Choose inference resolution\">#</a></h2><p>Start with <code>Resolution::Full</code>. Half and Quarter divide each axis by two or four, rounding up. Depth and normal differences restrict interpolation. Roughness also affects the specular weight. If a thin highlight disappears, inspect the full-resolution result before increasing network size.</p>\n",
+      "text": "Prepare one GBuffer per pixel # Include <cyndl/core.hpp> . Supply world position, positive linear depth, unit world normal and a unit vector from the surface to the eye. Use linear albedo and HDR emission. Check every component for finite values. At depth zero or below, only emission survives. Set Config::bounds around the scene. The network encodes position in this box. The optional contraction changes that mapping. Keep bounds and contraction fixed when you reuse weights. Train without multiplying the material twice # Each classic Sample pairs a surface and light conditions with two RGB targets. Diffuse incident lighting already includes 1/π. Specular radiance excludes Fresnel at the first hit. Leave primary emission out of both targets. compose applies the surface response once. text Copy F0 = lerp(0.04, albedo, metallic) F = F0 + (1 - F0) * (1 - saturate(dot(normal, view)))^5 HDR = albedo * (1 - metallic) * diffuseIncident + F * specularRadiance + emissive Choose inference resolution # Start with Resolution::Full . Half and Quarter divide each axis by two or four, rounding up. Depth and normal differences restrict interpolation. Roughness also affects the specular weight. If a thin highlight disappears, inspect the full-resolution result before increasing network size. F0 = lerp(0.04, albedo, metallic) F = F0 + (1 - F0) * (1 - saturate(dot(normal, view)))^5 HDR = albedo * (1 - metallic) * diffuseIncident + F * specularRadiance + emissive",
+      "headings": [
+        {
+          "id": "fields",
+          "text": "Prepare one GBuffer per pixel",
+          "level": 2
+        },
+        {
+          "id": "compose",
+          "text": "Train without multiplying the material twice",
+          "level": 2
+        },
+        {
+          "id": "resolution",
+          "text": "Choose inference resolution",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "searchSections": [
+        {
+          "anchor": "fields",
+          "start": 32,
+          "end": 478
+        },
+        {
+          "anchor": "compose",
+          "start": 526,
+          "end": 974
+        },
+        {
+          "anchor": "resolution",
+          "start": 1005,
+          "end": 1293
+        }
+      ],
+      "languages": [
+        "text"
+      ],
+      "code": "F0 = lerp(0.04, albedo, metallic)\nF = F0 + (1 - F0) * (1 - saturate(dot(normal, view)))^5\nHDR = albedo * (1 - metallic) * diffuseIncident + F * specularRadiance + emissive",
+      "assets": [],
+      "links": [],
+      "kind": "guide"
+    },
+    {
+      "id": "vulkan",
+      "title": "Integrate Vulkan",
+      "description": "Compile the shaders and record work into host command buffers.",
+      "section": "Manual",
+      "parent": "overview",
+      "order": 6,
+      "revision": "1",
+      "locale": "en",
+      "html": "<h2 id=\"build\">Build the optional target<a class=\"heading-anchor\" href=\"#/en/vulkan/build\" aria-label=\"Link to Build the optional target\">#</a></h2><p>Use the <a href=\"#/en/quickstart/build\">same checkout layout</a>, a Vulkan 1.3 or later runtime and the Slang compiler. Put <code>slangc</code> on PATH or set <code>CYNNL_SLANGC_PATH</code> to the executable. The integration uses Slang 2026.23.1. Link <code>cyndl::vk</code>.</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>sh</span><button type=\"button\" data-copy-code>Copy</button></div><pre><code class=\"language-bash\"><span class=\"code-line\" id=\"L1\" data-line=\"1\">cmake <span class=\"token parameter variable\">-S</span> <span class=\"token builtin class-name\">.</span> <span class=\"token parameter variable\">-B</span> build/vk <span class=\"token parameter variable\">-G</span> Ninja <span class=\"token parameter variable\">-DCMAKE_BUILD_TYPE</span><span class=\"token operator\">=</span>Release <span class=\"token parameter variable\">-DCYNDL_ENABLE_VULKAN</span><span class=\"token operator\">=</span>ON <span class=\"token parameter variable\">-DCYNNL_DIR</span><span class=\"token operator\">=</span><span class=\"token punctuation\">..</span>/CyNNL</span><span class=\"code-line\" id=\"L2\" data-line=\"2\">cmake <span class=\"token parameter variable\">--build</span> build/vk <span class=\"token parameter variable\">--target</span> cyndl_vk <span class=\"token parameter variable\">--parallel</span> <span class=\"token number\">2</span></span></code></pre></div><h2 id=\"record\">Record the classic path<a class=\"heading-anchor\" href=\"#/en/vulkan/record\" aria-label=\"Link to Record the classic path\">#</a></h2><ol>\n<li>Include <code>&lt;cyndl/vk.hpp&gt;</code>. Match <code>VkOptions::config</code> to the model. Size inference and training batches separately. Disable training for a frozen-only session.</li>\n<li>Keep <code>VkNdlSession</code> alive across frames. Once the host fence for the frame slot has completed, call <code>beginFrame(slot)</code>.</li>\n<li>For the initial upload, supply mapped transfer-source storage of at least <code>network().uploadStagingBytes()</code>. Record <code>recordUpload</code>, flush non-coherent ranges and keep the staging storage alive until completion.</li>\n<li>For online learning, record <code>recordTrain</code> before <code>recordRenderLighting</code>. Bind contiguous scalar-layout storage buffers. A GBuffer uses 72 bytes, Sample 128, Lobes 24 and Pixel 16.</li>\n<li>The host submits the command buffer. Synchronize external consumers, transitions and destruction. Reuse shared session scratch storage in queue order.</li>\n</ol>\n<h2 id=\"quality\">Record the quality path<a class=\"heading-anchor\" href=\"#/en/vulkan/quality\" aria-label=\"Link to Record the quality path\">#</a></h2><p>Use <code>&lt;cyndl/quality_vk.hpp&gt;</code> and <code>VkQualitySession</code>. Call <code>beginFrame()</code> only when the previous submission is complete. Select samples with <code>recordSelect</code>, trace the selected surfaces in the host, then call <code>recordLighting</code> with the same frame. Setting <code>points = 0</code> freezes learning. For a guided model, <a href=\"#/en/guided/inputs\">connect the optional guides</a>.</p>\n",
+      "text": "Build the optional target # Use the same checkout layout , a Vulkan 1.3 or later runtime and the Slang compiler. Put slangc on PATH or set CYNNL_SLANGC_PATH to the executable. The integration uses Slang 2026.23.1. Link cyndl::vk . sh Copy cmake -S . -B build/vk -G Ninja -DCMAKE_BUILD_TYPE = Release -DCYNDL_ENABLE_VULKAN = ON -DCYNNL_DIR = .. /CyNNL cmake --build build/vk --target cyndl_vk --parallel 2 Record the classic path # Include <cyndl/vk.hpp> . Match VkOptions::config to the model. Size inference and training batches separately. Disable training for a frozen-only session. Keep VkNdlSession alive across frames. Once the host fence for the frame slot has completed, call beginFrame(slot) . For the initial upload, supply mapped transfer-source storage of at least network().uploadStagingBytes() . Record recordUpload , flush non-coherent ranges and keep the staging storage alive until completion. For online learning, record recordTrain before recordRenderLighting . Bind contiguous scalar-layout storage buffers. A GBuffer uses 72 bytes, Sample 128, Lobes 24 and Pixel 16. The host submits the command buffer. Synchronize external consumers, transitions and destruction. Reuse shared session scratch storage in queue order. Record the quality path # Use <cyndl/quality_vk.hpp> and VkQualitySession . Call beginFrame() only when the previous submission is complete. Select samples with recordSelect , trace the selected surfaces in the host, then call recordLighting with the same frame. Setting points = 0 freezes learning. For a guided model, connect the optional guides . cmake -S . -B build/vk -G Ninja -DCMAKE_BUILD_TYPE=Release -DCYNDL_ENABLE_VULKAN=ON -DCYNNL_DIR=../CyNNL cmake --build build/vk --target cyndl_vk --parallel 2",
+      "headings": [
+        {
+          "id": "build",
+          "text": "Build the optional target",
+          "level": 2
+        },
+        {
+          "id": "record",
+          "text": "Record the classic path",
+          "level": 2
+        },
+        {
+          "id": "quality",
+          "text": "Record the quality path",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2"
+      ],
+      "searchSections": [
+        {
+          "anchor": "build",
+          "start": 28,
+          "end": 404
+        },
+        {
+          "anchor": "record",
+          "start": 431,
+          "end": 1238
+        },
+        {
+          "anchor": "quality",
+          "start": 1265,
+          "end": 1588
+        }
+      ],
+      "languages": [
+        "bash"
+      ],
+      "code": "cmake -S . -B build/vk -G Ninja -DCMAKE_BUILD_TYPE=Release -DCYNDL_ENABLE_VULKAN=ON -DCYNNL_DIR=../CyNNL\ncmake --build build/vk --target cyndl_vk --parallel 2",
+      "assets": [],
+      "links": [
+        "#/en/quickstart/build",
+        "#/en/guided/inputs"
+      ],
+      "kind": "guide"
+    },
+    {
+      "id": "weights",
+      "title": "Bake and load weights",
+      "description": "Choose online learning or a conditioned snapshot and match its configuration.",
+      "section": "Manual",
+      "parent": "overview",
+      "order": 3,
+      "revision": "1",
+      "locale": "en",
+      "html": "<h2 id=\"bake\">Change the lighting after training<a class=\"heading-anchor\" href=\"#/en/weights/bake\" aria-label=\"Link to Change the lighting after training\">#</a></h2><p><code>Mode::OnlineLive</code> learns from the samples supplied during rendering. <code>Mode::BakedConditioned</code> additionally takes the sun direction, time of day and four lamp intensities. The <code>cyndl-bake</code> tool trains the bundled scene. This short CPU command exercises file creation. Increase coverage and training steps before judging quality.</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>sh</span><button type=\"button\" data-copy-code>Copy</button></div><pre><code class=\"language-bash\"><span class=\"code-line\" id=\"L1\" data-line=\"1\">./build/cpu/cyndl-bake <span class=\"token parameter variable\">--backend</span> cpu <span class=\"token parameter variable\">--preset</span> lite <span class=\"token parameter variable\">--steps</span> <span class=\"token number\">2</span> <span class=\"token parameter variable\">--batch</span> <span class=\"token number\">64</span> <span class=\"token parameter variable\">--spp</span> <span class=\"token number\">1</span> <span class=\"token parameter variable\">--output</span> build/cpu/example.cyndl</span></code></pre></div><h2 id=\"custom\">Bake your own scene<a class=\"heading-anchor\" href=\"#/en/weights/custom\" aria-label=\"Link to Bake your own scene\">#</a></h2><p>Link <code>cyndl::bake</code> and set <code>BakeOptions::sampler</code> in <code>&lt;cyndl/bake.hpp&gt;</code>. Fill the requested batch with surface data, light conditions and the two targets. Include the views, sun positions and lamp combinations that the application will show. Hold out other camera paths to check generalization.</p>\n<h2 id=\"restore\">Restore an inference snapshot<a class=\"heading-anchor\" href=\"#/en/weights/restore\" aria-label=\"Link to Restore an inference snapshot\">#</a></h2><p>Use <code>CpuNdlSession::load(path, expectedConfig)</code> to reject mismatches. Otherwise read the configuration from the loaded model. The classic snapshot stores FP16 weights and a CRC32. Loading freezes them. Adam state is absent. Format v1 uses view direction. Format v2 can encode reflection direction. Always supply the original view vector in the G-buffer. Only the neural input changes.</p>\n",
+      "text": "Change the lighting after training # Mode::OnlineLive learns from the samples supplied during rendering. Mode::BakedConditioned additionally takes the sun direction, time of day and four lamp intensities. The cyndl-bake tool trains the bundled scene. This short CPU command exercises file creation. Increase coverage and training steps before judging quality. sh Copy ./build/cpu/cyndl-bake --backend cpu --preset lite --steps 2 --batch 64 --spp 1 --output build/cpu/example.cyndl Bake your own scene # Link cyndl::bake and set BakeOptions::sampler in <cyndl/bake.hpp> . Fill the requested batch with surface data, light conditions and the two targets. Include the views, sun positions and lamp combinations that the application will show. Hold out other camera paths to check generalization. Restore an inference snapshot # Use CpuNdlSession::load(path, expectedConfig) to reject mismatches. Otherwise read the configuration from the loaded model. The classic snapshot stores FP16 weights and a CRC32. Loading freezes them. Adam state is absent. Format v1 uses view direction. Format v2 can encode reflection direction. Always supply the original view vector in the G-buffer. Only the neural input changes. ./build/cpu/cyndl-bake --backend cpu --preset lite --steps 2 --batch 64 --spp 1 --output build/cpu/example.cyndl",
+      "headings": [
+        {
+          "id": "bake",
+          "text": "Change the lighting after training",
+          "level": 2
+        },
+        {
+          "id": "custom",
+          "text": "Bake your own scene",
+          "level": 2
+        },
+        {
+          "id": "restore",
+          "text": "Restore an inference snapshot",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1"
+      ],
+      "searchSections": [
+        {
+          "anchor": "bake",
+          "start": 37,
+          "end": 480
+        },
+        {
+          "anchor": "custom",
+          "start": 503,
+          "end": 792
+        },
+        {
+          "anchor": "restore",
+          "start": 825,
+          "end": 1207
+        }
+      ],
+      "languages": [
+        "bash"
+      ],
+      "code": "./build/cpu/cyndl-bake --backend cpu --preset lite --steps 2 --batch 64 --spp 1 --output build/cpu/example.cyndl",
+      "assets": [],
+      "links": [],
+      "kind": "guide"
+    },
+    {
+      "id": "diagnosis",
+      "title": "Diagnostiquer une image",
+      "description": "Isoler les problèmes de modèle, de matériaux, de stabilité et de coût.",
+      "section": "Manuel",
+      "parent": "overview",
+      "order": 7,
+      "sourceRevision": "1",
+      "locale": "fr",
+      "html": "<h2 id=\"image\">Commencer avec une caméra fixe<a class=\"heading-anchor\" href=\"#/fr/diagnosis/image\" aria-label=\"Lien vers Commencer avec une caméra fixe\">#</a></h2><table>\n<thead>\n<tr>\n<th>Symptôme</th>\n<th>Premier contrôle</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Surfaces diffuses très sombres</td>\n<td>Vérifiez le signe de la profondeur et une éventuelle double application de l’albédo.</td>\n</tr>\n<tr>\n<td>Luminosité excessive près des lampes</td>\n<td>Retirez l’émission primaire des cibles et la lumière directe du guide.</td>\n</tr>\n<tr>\n<td>Traînées après une coupe</td>\n<td>Réinitialisez l’historique et vérifiez le signe du mouvement.</td>\n</tr>\n<tr>\n<td>Scintillement seulement pendant l’apprentissage</td>\n<td>Figez les poids et comparez des poses identiques avant de modifier le filtrage temporel.</td>\n</tr>\n<tr>\n<td>Poids incorrects ou transfert refusé</td>\n<td>Vérifiez préréglage, bornes, mode, direction et profil de qualité.</td>\n</tr>\n<tr>\n<td>SPIR-V manquant</td>\n<td>Sans intégration des shaders au binaire, distribuez le répertoire correspondant et renseignez <code>VkOptions::shaderDirectory</code>.</td>\n</tr>\n</tbody></table>\n<h2 id=\"time\">Comparer à périmètre égal<a class=\"heading-anchor\" href=\"#/fr/diagnosis/time\" aria-label=\"Lien vers Comparer à périmètre égal\">#</a></h2><p>Mesurez séparément visibilité primaire, rayons d’apprentissage, mises à jour et inférence. Dans <code>docs/comparaison-pt.csv</code>, <code>pt16_ms</code> couvre le path tracing de toute l’image à 16 échantillons par pixel. <code>online_total_ms</code> inclut les cibles et les mises à jour. <code>baked_ms</code> utilise des poids figés. Dans <code>docs/benchmarks.csv</code>, le champ historique <code>trace_ms</code> couvre uniquement les chemins d’apprentissage épars. Comparez à la fois l’erreur d’image et le temps.</p>\n",
+      "text": "Commencer avec une caméra fixe # Symptôme Premier contrôle Surfaces diffuses très sombres Vérifiez le signe de la profondeur et une éventuelle double application de l’albédo. Luminosité excessive près des lampes Retirez l’émission primaire des cibles et la lumière directe du guide. Traînées après une coupe Réinitialisez l’historique et vérifiez le signe du mouvement. Scintillement seulement pendant l’apprentissage Figez les poids et comparez des poses identiques avant de modifier le filtrage temporel. Poids incorrects ou transfert refusé Vérifiez préréglage, bornes, mode, direction et profil de qualité. SPIR-V manquant Sans intégration des shaders au binaire, distribuez le répertoire correspondant et renseignez VkOptions::shaderDirectory . Comparer à périmètre égal # Mesurez séparément visibilité primaire, rayons d’apprentissage, mises à jour et inférence. Dans docs/comparaison-pt.csv , pt16_ms couvre le path tracing de toute l’image à 16 échantillons par pixel. online_total_ms inclut les cibles et les mises à jour. baked_ms utilise des poids figés. Dans docs/benchmarks.csv , le champ historique trace_ms couvre uniquement les chemins d’apprentissage épars. Comparez à la fois l’erreur d’image et le temps.",
+      "headings": [
+        {
+          "id": "image",
+          "text": "Commencer avec une caméra fixe",
+          "level": 2
+        },
+        {
+          "id": "time",
+          "text": "Comparer à périmètre égal",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "image",
+          "start": 33,
+          "end": 749
+        },
+        {
+          "anchor": "time",
+          "start": 778,
+          "end": 1223
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [],
+      "kind": "guide",
+      "revision": "f325821cf068"
+    },
+    {
+      "id": "guided",
+      "title": "Caméra mobile et lumière indirecte",
+      "description": "Raccorder les sondes diffuses, le suivi des reflets, le GTAO et le SSGI.",
+      "section": "Manuel",
+      "parent": "quality",
+      "order": 5,
+      "sourceRevision": "1",
+      "locale": "fr",
+      "html": "<h2 id=\"inputs\">Séparer le diffus direct et indirect<a class=\"heading-anchor\" href=\"#/fr/guided/inputs\" aria-label=\"Lien vers Séparer le diffus direct et indirect\">#</a></h2><p>Activez <code>separate</code>, <code>guided</code> et <code>stableDiffuse</code>. Pour chaque nouvel exemple, fournissez le diffus direct RVB déjà compris dans la cible diffuse totale. Un <code>IndirectGuide</code> facultatif par pixel fournit l’irradiance indirecte divisée par π sur une surface blanche diffuse, avec un niveau de confiance. Excluez la lumière directe et l’émission visible. Utilisez une confiance nulle si les sondes manquent.</p>\n<p>Le moteur gère la grille de sondes. Des surfaces situées derrière la caméra peuvent encore influencer son estimation. En cas de dérive du diffus, figez simultanément les mises à jour du réseau et des sondes pour isoler la cause.</p>\n<h2 id=\"history\">Reprojeter un reflet en mouvement<a class=\"heading-anchor\" href=\"#/fr/guided/history\" aria-label=\"Lien vers Reprojeter un reflet en mouvement\">#</a></h2><p>Dans <code>QualitySurface</code>, le mouvement vaut les UV précédents moins les UV courants. Pour la reconstruction temporelle guidée, fournissez un tampon <code>QualityFrame::reconstructed</code> distinct. Le <code>ReflectionGuide</code> facultatif ajoute le déplacement de l’image réfléchie par rapport à celui de la surface primaire. Utilisez une entrée de 16 octets par bloc de 2 × 2, ancrée en haut à gauche, avec arrondi supérieur aux bords. Appelez <code>resetHistory()</code> après une coupe ou un changement de projection incompatible.</p>\n<h2 id=\"screen\">Comparer les effets en espace écran<a class=\"heading-anchor\" href=\"#/fr/guided/screen\" aria-label=\"Lien vers Comparer les effets en espace écran\">#</a></h2><p>Sous Vulkan, activez <code>gtao</code> pour les ombres de contact ou <code>ssgi</code> pour le transfert local de couleur diffuse. Les deux sont désactivés par défaut. Fournissez un tampon <code>screenOutput</code> avec un Pixel par pixel de sortie et <code>pixelSpread = 2 * tan(verticalFovRadians / 2) / height</code>. Le rayon par défaut vaut 0,45 unité de scène. Conservez le HDR initial et la reconstruction pour comparer.</p>\n<p>Dans un profil Jeu compatible de RayXel, utilisez F1 et F2 indépendamment. Avec un effet actif, Tab compare la même image avant et après correction. Déplacez la séparation au clic droit. Observez le sol lorsqu’un mur coloré quitte le cadre. Le rebond local peut disparaître quand le mur cesse d’être visible.</p>\n",
+      "text": "Séparer le diffus direct et indirect # Activez separate , guided et stableDiffuse . Pour chaque nouvel exemple, fournissez le diffus direct RVB déjà compris dans la cible diffuse totale. Un IndirectGuide facultatif par pixel fournit l’irradiance indirecte divisée par π sur une surface blanche diffuse, avec un niveau de confiance. Excluez la lumière directe et l’émission visible. Utilisez une confiance nulle si les sondes manquent. Le moteur gère la grille de sondes. Des surfaces situées derrière la caméra peuvent encore influencer son estimation. En cas de dérive du diffus, figez simultanément les mises à jour du réseau et des sondes pour isoler la cause. Reprojeter un reflet en mouvement # Dans QualitySurface , le mouvement vaut les UV précédents moins les UV courants. Pour la reconstruction temporelle guidée, fournissez un tampon QualityFrame::reconstructed distinct. Le ReflectionGuide facultatif ajoute le déplacement de l’image réfléchie par rapport à celui de la surface primaire. Utilisez une entrée de 16 octets par bloc de 2 × 2, ancrée en haut à gauche, avec arrondi supérieur aux bords. Appelez resetHistory() après une coupe ou un changement de projection incompatible. Comparer les effets en espace écran # Sous Vulkan, activez gtao pour les ombres de contact ou ssgi pour le transfert local de couleur diffuse. Les deux sont désactivés par défaut. Fournissez un tampon screenOutput avec un Pixel par pixel de sortie et pixelSpread = 2 * tan(verticalFovRadians / 2) / height . Le rayon par défaut vaut 0,45 unité de scène. Conservez le HDR initial et la reconstruction pour comparer. Dans un profil Jeu compatible de RayXel, utilisez F1 et F2 indépendamment. Avec un effet actif, Tab compare la même image avant et après correction. Déplacez la séparation au clic droit. Observez le sol lorsqu’un mur coloré quitte le cadre. Le rebond local peut disparaître quand le mur cesse d’être visible.",
+      "headings": [
+        {
+          "id": "inputs",
+          "text": "Séparer le diffus direct et indirect",
+          "level": 2
+        },
+        {
+          "id": "history",
+          "text": "Reprojeter un reflet en mouvement",
+          "level": 2
+        },
+        {
+          "id": "screen",
+          "text": "Comparer les effets en espace écran",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "inputs",
+          "start": 39,
+          "end": 663
+        },
+        {
+          "anchor": "history",
+          "start": 700,
+          "end": 1193
+        },
+        {
+          "anchor": "screen",
+          "start": 1232,
+          "end": 1917
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [],
+      "kind": "guide",
+      "revision": "cae7d23ef04a"
+    },
+    {
+      "id": "overview",
+      "title": "Éclairer une image",
+      "description": "Choisir un modèle et comparer les reflets à une image calculée par path tracing.",
+      "section": "Manuel",
+      "order": 0,
+      "sourceRevision": "1",
+      "locale": "fr",
+      "html": "<h2 id=\"choose\">Quel modèle pour votre scène ?<a class=\"heading-anchor\" href=\"#/fr/overview/choose\" aria-label=\"Lien vers Quel modèle pour votre scène ?\">#</a></h2><p>CyNDL reçoit la première surface visible de chaque pixel et estime la lumière qui lui parvient. Le moteur fournit la visibilité et, pendant l’apprentissage, des échantillons d’éclairage. Une fois les poids figés, il peut afficher de nouvelles images sans produire de chemins d’apprentissage supplémentaires.</p>\n<ul>\n<li>Pour une première intégration, <a href=\"#/fr/quickstart/example\">entraîner le modèle classique sur CPU</a>.</li>\n<li>Pour un niveau fixe avec soleil et lampes variables, <a href=\"#/fr/weights/bake\">préparer un modèle conditionné</a>.</li>\n<li>Pour le verre, <a href=\"#/fr/quality/profiles\">séparer les reflets et la transmission du diffus</a>.</li>\n<li>Pour une caméra mobile, <a href=\"#/fr/guided/inputs\">guider le diffus et reconstruire l’image</a>.</li>\n</ul>\n<h2 id=\"compare\">Observer le reflet de la sphère<a class=\"heading-anchor\" href=\"#/fr/overview/compare\" aria-label=\"Lien vers Observer le reflet de la sphère\">#</a></h2><p>Déplacez la séparation sur le grand panneau métallique. Comparez le reflet de la sphère en verre et la tache lumineuse près du sol. Le modèle à deux réseaux retrouve les grandes variations de couleur, mais perd une partie des détails du reflet. La référence utilise 512 échantillons par pixel et OIDN. Ces deux rendus de 512 × 512 pixels montrent la même vue de Showcase dans RayXel.</p>\n<figure data-cydoc-module=\"image\" data-cydoc-id=\"showcase\" data-config=\"{&quot;id&quot;:&quot;showcase&quot;,&quot;src&quot;:&quot;assets/images/showcase.png&quot;,&quot;compare&quot;:&quot;assets/images/reference.png&quot;,&quot;alt&quot;:&quot;RayXel Showcase avec deux réseaux CyNDL et référence path tracée&quot;,&quot;controls&quot;:&quot;minimal&quot;,&quot;labels&quot;:[&quot;CyNDL&quot;,&quot;Réf. 512 + OIDN&quot;]}\"><img src=\"assets/images/showcase.png\" alt=\"RayXel Showcase avec deux réseaux CyNDL et référence path tracée\" loading=\"lazy\" decoding=\"async\"></figure>",
+      "text": "Quel modèle pour votre scène ? # CyNDL reçoit la première surface visible de chaque pixel et estime la lumière qui lui parvient. Le moteur fournit la visibilité et, pendant l’apprentissage, des échantillons d’éclairage. Une fois les poids figés, il peut afficher de nouvelles images sans produire de chemins d’apprentissage supplémentaires. Pour une première intégration, entraîner le modèle classique sur CPU . Pour un niveau fixe avec soleil et lampes variables, préparer un modèle conditionné . Pour le verre, séparer les reflets et la transmission du diffus . Pour une caméra mobile, guider le diffus et reconstruire l’image . Observer le reflet de la sphère # Déplacez la séparation sur le grand panneau métallique. Comparez le reflet de la sphère en verre et la tache lumineuse près du sol. Le modèle à deux réseaux retrouve les grandes variations de couleur, mais perd une partie des détails du reflet. La référence utilise 512 échantillons par pixel et OIDN. Ces deux rendus de 512 × 512 pixels montrent la même vue de Showcase dans RayXel.",
+      "headings": [
+        {
+          "id": "choose",
+          "text": "Quel modèle pour votre scène ?",
+          "level": 2
+        },
+        {
+          "id": "compare",
+          "text": "Observer le reflet de la sphère",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "choose",
+          "start": 33,
+          "end": 630
+        },
+        {
+          "anchor": "compare",
+          "start": 665,
+          "end": 1048
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [
+        "assets/images/showcase.png",
+        "assets/images/reference.png"
+      ],
+      "links": [
+        "#/fr/quickstart/example",
+        "#/fr/weights/bake",
+        "#/fr/quality/profiles",
+        "#/fr/guided/inputs"
+      ],
+      "kind": "guide",
+      "revision": "08191870223c"
+    },
+    {
+      "id": "quality",
+      "title": "Verre et reflets",
+      "description": "Choisir un ou deux réseaux et préserver la lumière transmise.",
+      "section": "Manuel",
+      "parent": "overview",
+      "order": 4,
+      "sourceRevision": "1",
+      "locale": "fr",
+      "html": "<h2 id=\"profiles\">Choisir les sorties<a class=\"heading-anchor\" href=\"#/fr/quality/profiles\" aria-label=\"Lien vers Choisir les sorties\">#</a></h2><p>Le modèle classique estime le diffus et le spéculaire. Pour ajouter une troisième composante RVB, la transmission, incluez <code>&lt;cyndl/quality.hpp&gt;</code> et utilisez <code>QualityModel</code> avec <code>Mode::OnlineLive</code>.</p>\n<table>\n<thead>\n<tr>\n<th>QualityConfig</th>\n<th>Sorties</th>\n<th>Fichier</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Par défaut</td>\n<td>Un réseau à neuf canaux</td>\n<td>v3</td>\n</tr>\n<tr>\n<td><code>separate = true</code></td>\n<td>Trois canaux diffus et six pour les reflets et la transmission</td>\n<td>v3</td>\n</tr>\n<tr>\n<td>Ajouter <code>guided = true</code></td>\n<td>Six canaux de diffus direct et indirect et six pour les reflets et la transmission</td>\n<td>v4</td>\n</tr>\n<tr>\n<td>Ajouter <code>stableDiffuse = true</code></td>\n<td>Le réseau diffus ignore la direction de vue</td>\n<td>v5</td>\n</tr>\n</tbody></table>\n<p>Chargez avec <code>QualityModel::load(path, expected)</code>. Conservez la graine, la séparation, la transformation et les paramètres de direction du modèle entraîné.</p>\n<h2 id=\"targets\">Associer les rayons aux surfaces<a class=\"heading-anchor\" href=\"#/fr/quality/targets\" aria-label=\"Lien vers Associer les rayons aux surfaces\">#</a></h2><p>Fournissez les <code>QualitySurface</code> avec coefficient diffus <code>kd</code>, réflectance à incidence normale <code>f0</code>, teinte transmise <code>kt</code> et propriétés du matériau. Chaque <code>QualitySample::pixel</code> désigne la surface de la même image. La lumière fournie à <code>train</code> contient les radiances diffuse, spéculaire et transmise après application du matériau, sans émission primaire. Appelez <code>infer</code> puis <code>composite</code> pour ajouter l’émission une fois.</p>\n<h2 id=\"evaluate\">Examiner les détails<a class=\"heading-anchor\" href=\"#/fr/quality/evaluate\" aria-label=\"Lien vers Examiner les détails\">#</a></h2><p>Figez les poids et déplacez la caméra autour d’un objet en verre. Examinez séparément l’objet et son reflet. Une erreur plus faible dans le reflet peut s’accompagner d’une erreur plus élevée sur le panneau métallique. Comparez à nombre de chemins et exposition identiques.</p>\n",
+      "text": "Choisir les sorties # Le modèle classique estime le diffus et le spéculaire. Pour ajouter une troisième composante RVB, la transmission, incluez <cyndl/quality.hpp> et utilisez QualityModel avec Mode::OnlineLive . QualityConfig Sorties Fichier Par défaut Un réseau à neuf canaux v3 separate = true Trois canaux diffus et six pour les reflets et la transmission v3 Ajouter guided = true Six canaux de diffus direct et indirect et six pour les reflets et la transmission v4 Ajouter stableDiffuse = true Le réseau diffus ignore la direction de vue v5 Chargez avec QualityModel::load(path, expected) . Conservez la graine, la séparation, la transformation et les paramètres de direction du modèle entraîné. Associer les rayons aux surfaces # Fournissez les QualitySurface avec coefficient diffus kd , réflectance à incidence normale f0 , teinte transmise kt et propriétés du matériau. Chaque QualitySample::pixel désigne la surface de la même image. La lumière fournie à train contient les radiances diffuse, spéculaire et transmise après application du matériau, sans émission primaire. Appelez infer puis composite pour ajouter l’émission une fois. Examiner les détails # Figez les poids et déplacez la caméra autour d’un objet en verre. Examinez séparément l’objet et son reflet. Une erreur plus faible dans le reflet peut s’accompagner d’une erreur plus élevée sur le panneau métallique. Comparez à nombre de chemins et exposition identiques.",
+      "headings": [
+        {
+          "id": "profiles",
+          "text": "Choisir les sorties",
+          "level": 2
+        },
+        {
+          "id": "targets",
+          "text": "Associer les rayons aux surfaces",
+          "level": 2
+        },
+        {
+          "id": "evaluate",
+          "text": "Examiner les détails",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "profiles",
+          "start": 22,
+          "end": 702
+        },
+        {
+          "anchor": "targets",
+          "start": 738,
+          "end": 1146
+        },
+        {
+          "anchor": "evaluate",
+          "start": 1170,
+          "end": 1442
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [],
+      "kind": "guide",
+      "revision": "6a389aaafff5"
+    },
+    {
+      "id": "quickstart",
+      "title": "Compiler et exécuter sur CPU",
+      "description": "Compiler avec CyNNL 0.4.0 et produire 14 400 pixels HDR.",
+      "section": "Manuel",
+      "parent": "overview",
+      "order": 1,
+      "sourceRevision": "1",
+      "locale": "fr",
+      "html": "<h2 id=\"build\">Compiler depuis un dossier vide<a class=\"heading-anchor\" href=\"#/fr/quickstart/build\" aria-label=\"Lien vers Compiler depuis un dossier vide\">#</a></h2><p>Utilisez un compilateur C++20, CMake 3.23 ou ultérieur, Git et Ninja. Placez les dépôts côte à côte. Les sources exigent exactement CyNNL 0.4.0. Si vous développez aussi CyNNL, utilisez une copie distincte pour cette dépendance.</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>sh</span><button type=\"button\" data-copy-code>Copier</button></div><pre><code class=\"language-bash\"><span class=\"code-line\" id=\"L1\" data-line=\"1\"><span class=\"token function\">git</span> clone https://github.com/MrMybal/CyNNL.git</span><span class=\"code-line\" id=\"L2\" data-line=\"2\"><span class=\"token function\">git</span> <span class=\"token parameter variable\">-C</span> CyNNL checkout <span class=\"token parameter variable\">--detach</span> e2d1a90b2505ab5409361ef04d010060493e0131</span><span class=\"code-line\" id=\"L3\" data-line=\"3\"><span class=\"token function\">git</span> clone https://github.com/MrMybal/CyNDL.git</span><span class=\"code-line\" id=\"L4\" data-line=\"4\"><span class=\"token builtin class-name\">cd</span> CyNDL</span><span class=\"code-line\" id=\"L5\" data-line=\"5\">cmake <span class=\"token parameter variable\">-S</span> <span class=\"token builtin class-name\">.</span> <span class=\"token parameter variable\">-B</span> build/cpu <span class=\"token parameter variable\">-G</span> Ninja <span class=\"token parameter variable\">-DCMAKE_BUILD_TYPE</span><span class=\"token operator\">=</span>Release <span class=\"token parameter variable\">-DCYNDL_ENABLE_VULKAN</span><span class=\"token operator\">=</span>OFF <span class=\"token parameter variable\">-DCYNNL_DIR</span><span class=\"token operator\">=</span><span class=\"token punctuation\">..</span>/CyNNL</span><span class=\"code-line\" id=\"L6\" data-line=\"6\">cmake <span class=\"token parameter variable\">--build</span> build/cpu <span class=\"token parameter variable\">--parallel</span> <span class=\"token number\">2</span></span><span class=\"code-line\" id=\"L7\" data-line=\"7\">ctest --test-dir build/cpu --output-on-failure <span class=\"token parameter variable\">--parallel</span> <span class=\"token number\">1</span></span></code></pre></div><h2 id=\"example\">Éclairer la scène analytique<a class=\"heading-anchor\" href=\"#/fr/quickstart/example\" aria-label=\"Lien vers Éclairer la scène analytique\">#</a></h2><p>Liez un exécutable C++20 à <code>cyndl::core</code>. Chaque itération fournit 216 échantillons supervisés. Le dernier appel divise la largeur et la hauteur d’inférence par deux, puis reconstruit une image de 160 × 90 pixels. L’exemple affiche le nombre de pixels. Huit itérations illustrent l’API et offrent un apprentissage très limité.</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copier</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"code-2-L1\" data-line=\"1\"><span class=\"token macro property\"><span class=\"token directive-hash\">#</span><span class=\"token directive keyword\">include</span> <span class=\"token string\">&lt;cyndl/core.hpp></span></span></span><span class=\"code-line\" id=\"code-2-L2\" data-line=\"2\"><span class=\"token macro property\"><span class=\"token directive-hash\">#</span><span class=\"token directive keyword\">include</span> <span class=\"token string\">&lt;cyndl/scene.hpp></span></span></span><span class=\"code-line\" id=\"code-2-L3\" data-line=\"3\"><span class=\"token macro property\"><span class=\"token directive-hash\">#</span><span class=\"token directive keyword\">include</span> <span class=\"token string\">&lt;iostream></span></span></span><span class=\"code-line\" id=\"code-2-L4\" data-line=\"4\"> </span><span class=\"code-line\" id=\"code-2-L5\" data-line=\"5\"><span class=\"token keyword\">int</span> <span class=\"token function\">main</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span> <span class=\"token punctuation\">{</span></span><span class=\"code-line\" id=\"code-2-L6\" data-line=\"6\">    <span class=\"token keyword\">const</span> cyndl<span class=\"token double-colon punctuation\">::</span>Extent size<span class=\"token punctuation\">{</span><span class=\"token number\">160</span><span class=\"token punctuation\">,</span> <span class=\"token number\">90</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L7\" data-line=\"7\">    <span class=\"token keyword\">const</span> <span class=\"token keyword\">auto</span> g <span class=\"token operator\">=</span> cyndl<span class=\"token double-colon punctuation\">::</span>scene<span class=\"token double-colon punctuation\">::</span><span class=\"token function\">gbuffer</span><span class=\"token punctuation\">(</span>size<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L8\" data-line=\"8\">    <span class=\"token keyword\">const</span> <span class=\"token keyword\">auto</span> light <span class=\"token operator\">=</span> cyndl<span class=\"token double-colon punctuation\">::</span>scene<span class=\"token double-colon punctuation\">::</span><span class=\"token function\">lighting</span><span class=\"token punctuation\">(</span><span class=\"token number\">0.5f</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L9\" data-line=\"9\">    cyndl<span class=\"token double-colon punctuation\">::</span>CpuNdlSession <span class=\"token function\">model</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">{</span>cyndl<span class=\"token double-colon punctuation\">::</span>Preset<span class=\"token double-colon punctuation\">::</span>Lite<span class=\"token punctuation\">}</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L10\" data-line=\"10\">    <span class=\"token keyword\">for</span> <span class=\"token punctuation\">(</span><span class=\"token keyword\">unsigned</span> frame <span class=\"token operator\">=</span> <span class=\"token number\">0</span><span class=\"token punctuation\">;</span> frame <span class=\"token operator\">&lt;</span> <span class=\"token number\">8</span><span class=\"token punctuation\">;</span> <span class=\"token operator\">++</span>frame<span class=\"token punctuation\">)</span> <span class=\"token punctuation\">{</span></span><span class=\"code-line\" id=\"code-2-L11\" data-line=\"11\">        <span class=\"token keyword\">const</span> <span class=\"token keyword\">auto</span> batch <span class=\"token operator\">=</span> cyndl<span class=\"token double-colon punctuation\">::</span>scene<span class=\"token double-colon punctuation\">::</span><span class=\"token function\">samples</span><span class=\"token punctuation\">(</span>g<span class=\"token punctuation\">,</span> light<span class=\"token punctuation\">,</span> <span class=\"token number\">216</span><span class=\"token punctuation\">,</span> frame<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L12\" data-line=\"12\">        model<span class=\"token punctuation\">.</span><span class=\"token function\">train</span><span class=\"token punctuation\">(</span>batch<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L13\" data-line=\"13\">    <span class=\"token punctuation\">}</span></span><span class=\"code-line\" id=\"code-2-L14\" data-line=\"14\">    <span class=\"token keyword\">const</span> <span class=\"token keyword\">auto</span> result <span class=\"token operator\">=</span> model<span class=\"token punctuation\">.</span><span class=\"token function\">renderLighting</span><span class=\"token punctuation\">(</span>size<span class=\"token punctuation\">,</span> g<span class=\"token punctuation\">,</span> light<span class=\"token punctuation\">,</span></span><span class=\"code-line\" id=\"code-2-L15\" data-line=\"15\">                                            <span class=\"token punctuation\">{</span>cyndl<span class=\"token double-colon punctuation\">::</span>Resolution<span class=\"token double-colon punctuation\">::</span>Half<span class=\"token punctuation\">,</span> <span class=\"token boolean\">true</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L16\" data-line=\"16\">    std<span class=\"token double-colon punctuation\">::</span>cout <span class=\"token operator\">&lt;&lt;</span> result<span class=\"token punctuation\">.</span>pixels<span class=\"token punctuation\">.</span><span class=\"token function\">size</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span> <span class=\"token operator\">&lt;&lt;</span> <span class=\"token string\">\" HDR pixels\\n\"</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L17\" data-line=\"17\">    <span class=\"token keyword\">return</span> result<span class=\"token punctuation\">.</span>pixels<span class=\"token punctuation\">.</span><span class=\"token function\">size</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span> <span class=\"token operator\">==</span> size<span class=\"token punctuation\">.</span><span class=\"token function\">count</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span> <span class=\"token operator\">?</span> <span class=\"token number\">0</span> <span class=\"token operator\">:</span> <span class=\"token number\">1</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L18\" data-line=\"18\"><span class=\"token punctuation\">}</span></span></code></pre></div><h2 id=\"next\">Remplacer les données d’exemple<a class=\"heading-anchor\" href=\"#/fr/quickstart/next\" aria-label=\"Lien vers Remplacer les données d’exemple\">#</a></h2><p>Lisez <code>result.pixels[i].litHDR</code> pour obtenir la couleur linéaire. Le paramètre <code>true</code> conserve aussi les deux lobes prédits dans <code>result.split</code>. Remplacez la scène analytique par <a href=\"#/fr/surfaces/fields\">vos surfaces et vos cibles</a>.</p>\n",
+      "text": "Compiler depuis un dossier vide # Utilisez un compilateur C++20, CMake 3.23 ou ultérieur, Git et Ninja. Placez les dépôts côte à côte. Les sources exigent exactement CyNNL 0.4.0. Si vous développez aussi CyNNL, utilisez une copie distincte pour cette dépendance. sh Copier git clone https://github.com/MrMybal/CyNNL.git git -C CyNNL checkout --detach e2d1a90b2505ab5409361ef04d010060493e0131 git clone https://github.com/MrMybal/CyNDL.git cd CyNDL cmake -S . -B build/cpu -G Ninja -DCMAKE_BUILD_TYPE = Release -DCYNDL_ENABLE_VULKAN = OFF -DCYNNL_DIR = .. /CyNNL cmake --build build/cpu --parallel 2 ctest --test-dir build/cpu --output-on-failure --parallel 1 Éclairer la scène analytique # Liez un exécutable C++20 à cyndl::core . Chaque itération fournit 216 échantillons supervisés. Le dernier appel divise la largeur et la hauteur d’inférence par deux, puis reconstruit une image de 160 × 90 pixels. L’exemple affiche le nombre de pixels. Huit itérations illustrent l’API et offrent un apprentissage très limité. cpp Copier # include <cyndl/core.hpp> # include <cyndl/scene.hpp> # include <iostream> int main ( ) { const cyndl :: Extent size { 160 , 90 } ; const auto g = cyndl :: scene :: gbuffer ( size ) ; const auto light = cyndl :: scene :: lighting ( 0.5f ) ; cyndl :: CpuNdlSession model ( { cyndl :: Preset :: Lite } ) ; for ( unsigned frame = 0 ; frame < 8 ; ++ frame ) { const auto batch = cyndl :: scene :: samples ( g , light , 216 , frame ) ; model . train ( batch ) ; } const auto result = model . renderLighting ( size , g , light , { cyndl :: Resolution :: Half , true } ) ; std :: cout << result . pixels . size ( ) << \" HDR pixels\\n\" ; return result . pixels . size ( ) == size . count ( ) ? 0 : 1 ; } Remplacer les données d’exemple # Lisez result.pixels[i].litHDR pour obtenir la couleur linéaire. Le paramètre true conserve aussi les deux lobes prédits dans result.split . Remplacez la scène analytique par vos surfaces et vos cibles . git clone https://github.com/MrMybal/CyNNL.git git -C CyNNL checkout --detach e2d1a90b2505ab5409361ef04d010060493e0131 git clone https://github.com/MrMybal/CyNDL.git cd CyNDL cmake -S . -B build/cpu -G Ninja -DCMAKE_BUILD_TYPE=Release -DCYNDL_ENABLE_VULKAN=OFF -DCYNNL_DIR=../CyNNL cmake --build build/cpu --parallel 2 ctest --test-dir build/cpu --output-on-failure --parallel 1 #include <cyndl/core.hpp> #include <cyndl/scene.hpp> #include <iostream> int main() { const cyndl::Extent size{160, 90}; const auto g = cyndl::scene::gbuffer(size); const auto light = cyndl::scene::lighting(0.5f); cyndl::CpuNdlSession model({cyndl::Preset::Lite}); for (unsigned frame = 0; frame < 8; ++frame) { const auto batch = cyndl::scene::samples(g, light, 216, frame); model.train(batch); } const auto result = model.renderLighting(size, g, light, {cyndl::Resolution::Half, true}); std::cout << result.pixels.size() << \" HDR pixels\\n\"; return result.pixels.size() == size.count() ? 0 : 1; }",
+      "headings": [
+        {
+          "id": "build",
+          "text": "Compiler depuis un dossier vide",
+          "level": 2
+        },
+        {
+          "id": "example",
+          "text": "Éclairer la scène analytique",
+          "level": 2
+        },
+        {
+          "id": "next",
+          "text": "Remplacer les données d’exemple",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6",
+        "L7",
+        "code-2-L1",
+        "code-2-L2",
+        "code-2-L3",
+        "code-2-L4",
+        "code-2-L5",
+        "code-2-L6",
+        "code-2-L7",
+        "code-2-L8",
+        "code-2-L9",
+        "code-2-L10",
+        "code-2-L11",
+        "code-2-L12",
+        "code-2-L13",
+        "code-2-L14",
+        "code-2-L15",
+        "code-2-L16",
+        "code-2-L17",
+        "code-2-L18"
+      ],
+      "searchSections": [
+        {
+          "anchor": "build",
+          "start": 34,
+          "end": 658
+        },
+        {
+          "anchor": "example",
+          "start": 690,
+          "end": 1722
+        },
+        {
+          "anchor": "next",
+          "start": 1757,
+          "end": 1959
+        }
+      ],
+      "languages": [
+        "bash",
+        "cpp"
+      ],
+      "code": "git clone https://github.com/MrMybal/CyNNL.git\ngit -C CyNNL checkout --detach e2d1a90b2505ab5409361ef04d010060493e0131\ngit clone https://github.com/MrMybal/CyNDL.git\ncd CyNDL\ncmake -S . -B build/cpu -G Ninja -DCMAKE_BUILD_TYPE=Release -DCYNDL_ENABLE_VULKAN=OFF -DCYNNL_DIR=../CyNNL\ncmake --build build/cpu --parallel 2\nctest --test-dir build/cpu --output-on-failure --parallel 1\n#include <cyndl/core.hpp>\n#include <cyndl/scene.hpp>\n#include <iostream>\n\nint main() {\n    const cyndl::Extent size{160, 90};\n    const auto g = cyndl::scene::gbuffer(size);\n    const auto light = cyndl::scene::lighting(0.5f);\n    cyndl::CpuNdlSession model({cyndl::Preset::Lite});\n    for (unsigned frame = 0; frame < 8; ++frame) {\n        const auto batch = cyndl::scene::samples(g, light, 216, frame);\n        model.train(batch);\n    }\n    const auto result = model.renderLighting(size, g, light,\n                                            {cyndl::Resolution::Half, true});\n    std::cout << result.pixels.size() << \" HDR pixels\\n\";\n    return result.pixels.size() == size.count() ? 0 : 1;\n}",
+      "assets": [],
+      "links": [
+        "#/fr/surfaces/fields"
+      ],
+      "kind": "guide",
+      "revision": "3299e50aeb1c"
+    },
+    {
+      "id": "surfaces",
+      "title": "Surfaces et éclairage",
+      "description": "Fournir le G-buffer, entraîner les lobes et composer le HDR linéaire.",
+      "section": "Manuel",
+      "parent": "overview",
+      "order": 2,
+      "sourceRevision": "1",
+      "locale": "fr",
+      "html": "<h2 id=\"fields\">Préparer un GBuffer par pixel<a class=\"heading-anchor\" href=\"#/fr/surfaces/fields\" aria-label=\"Lien vers Préparer un GBuffer par pixel\">#</a></h2><p>Incluez <code>&lt;cyndl/core.hpp&gt;</code>. Fournissez la position monde, une profondeur linéaire positive, une normale monde unitaire et un vecteur unitaire allant de la surface vers l’œil. Utilisez un albédo linéaire et une émission HDR. Vérifiez que chaque valeur est finie. À profondeur nulle ou négative, seule l’émission subsiste.</p>\n<p>Définissez <code>Config::bounds</code> autour de la scène. Le réseau encode la position dans cette boîte. La contraction facultative modifie cette correspondance. Conservez les mêmes bornes et la même contraction à la réutilisation des poids.</p>\n<h2 id=\"compose\">Éviter de multiplier deux fois par le matériau<a class=\"heading-anchor\" href=\"#/fr/surfaces/compose\" aria-label=\"Lien vers Éviter de multiplier deux fois par le matériau\">#</a></h2><p>Chaque <code>Sample</code> classique associe une surface et des conditions lumineuses à deux cibles RVB. Le diffus incident inclut déjà 1/π. La radiance spéculaire exclut le Fresnel du premier impact. Écartez l’émission primaire des deux cibles. <code>compose</code> applique une seule fois la réponse du matériau.</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>text</span><button type=\"button\" data-copy-code>Copier</button></div><pre><code class=\"language-text\"><span class=\"code-line\" id=\"L1\" data-line=\"1\">F0 = lerp(0.04, albedo, metallic)</span><span class=\"code-line\" id=\"L2\" data-line=\"2\">F = F0 + (1 - F0) * (1 - saturate(dot(normal, view)))^5</span><span class=\"code-line\" id=\"L3\" data-line=\"3\">HDR = albedo * (1 - metallic) * diffuseIncident + F * specularRadiance + emissive</span></code></pre></div><h2 id=\"resolution\">Choisir la résolution d’inférence<a class=\"heading-anchor\" href=\"#/fr/surfaces/resolution\" aria-label=\"Lien vers Choisir la résolution d’inférence\">#</a></h2><p>Commencez par <code>Resolution::Full</code>. Half et Quarter divisent chaque axe par deux ou quatre, avec arrondi supérieur. Les écarts de profondeur et de normale limitent l’interpolation. La rugosité influe aussi sur le poids spéculaire. Si un reflet fin disparaît, vérifiez le résultat à pleine résolution avant d’agrandir le réseau.</p>\n",
+      "text": "Préparer un GBuffer par pixel # Incluez <cyndl/core.hpp> . Fournissez la position monde, une profondeur linéaire positive, une normale monde unitaire et un vecteur unitaire allant de la surface vers l’œil. Utilisez un albédo linéaire et une émission HDR. Vérifiez que chaque valeur est finie. À profondeur nulle ou négative, seule l’émission subsiste. Définissez Config::bounds autour de la scène. Le réseau encode la position dans cette boîte. La contraction facultative modifie cette correspondance. Conservez les mêmes bornes et la même contraction à la réutilisation des poids. Éviter de multiplier deux fois par le matériau # Chaque Sample classique associe une surface et des conditions lumineuses à deux cibles RVB. Le diffus incident inclut déjà 1/π. La radiance spéculaire exclut le Fresnel du premier impact. Écartez l’émission primaire des deux cibles. compose applique une seule fois la réponse du matériau. text Copier F0 = lerp(0.04, albedo, metallic) F = F0 + (1 - F0) * (1 - saturate(dot(normal, view)))^5 HDR = albedo * (1 - metallic) * diffuseIncident + F * specularRadiance + emissive Choisir la résolution d’inférence # Commencez par Resolution::Full . Half et Quarter divisent chaque axe par deux ou quatre, avec arrondi supérieur. Les écarts de profondeur et de normale limitent l’interpolation. La rugosité influe aussi sur le poids spéculaire. Si un reflet fin disparaît, vérifiez le résultat à pleine résolution avant d’agrandir le réseau. F0 = lerp(0.04, albedo, metallic) F = F0 + (1 - F0) * (1 - saturate(dot(normal, view)))^5 HDR = albedo * (1 - metallic) * diffuseIncident + F * specularRadiance + emissive",
+      "headings": [
+        {
+          "id": "fields",
+          "text": "Préparer un GBuffer par pixel",
+          "level": 2
+        },
+        {
+          "id": "compose",
+          "text": "Éviter de multiplier deux fois par le matériau",
+          "level": 2
+        },
+        {
+          "id": "resolution",
+          "text": "Choisir la résolution d’inférence",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "searchSections": [
+        {
+          "anchor": "fields",
+          "start": 32,
+          "end": 581
+        },
+        {
+          "anchor": "compose",
+          "start": 631,
+          "end": 1103
+        },
+        {
+          "anchor": "resolution",
+          "start": 1140,
+          "end": 1464
+        }
+      ],
+      "languages": [
+        "text"
+      ],
+      "code": "F0 = lerp(0.04, albedo, metallic)\nF = F0 + (1 - F0) * (1 - saturate(dot(normal, view)))^5\nHDR = albedo * (1 - metallic) * diffuseIncident + F * specularRadiance + emissive",
+      "assets": [],
+      "links": [],
+      "kind": "guide",
+      "revision": "c66a8dc4f345"
+    },
+    {
+      "id": "vulkan",
+      "title": "Intégrer Vulkan",
+      "description": "Compiler les shaders et enregistrer les passes dans les commandes de l’hôte.",
+      "section": "Manuel",
+      "parent": "overview",
+      "order": 6,
+      "sourceRevision": "1",
+      "locale": "fr",
+      "html": "<h2 id=\"build\">Compiler la cible facultative<a class=\"heading-anchor\" href=\"#/fr/vulkan/build\" aria-label=\"Lien vers Compiler la cible facultative\">#</a></h2><p>Utilisez <a href=\"#/fr/quickstart/build\">la même organisation des dépôts</a>, Vulkan 1.3 ou ultérieur et le compilateur Slang. Placez <code>slangc</code> dans le PATH ou indiquez son exécutable avec <code>CYNNL_SLANGC_PATH</code>. L’intégration utilise Slang 2026.23.1. Liez <code>cyndl::vk</code>.</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>sh</span><button type=\"button\" data-copy-code>Copier</button></div><pre><code class=\"language-bash\"><span class=\"code-line\" id=\"L1\" data-line=\"1\">cmake <span class=\"token parameter variable\">-S</span> <span class=\"token builtin class-name\">.</span> <span class=\"token parameter variable\">-B</span> build/vk <span class=\"token parameter variable\">-G</span> Ninja <span class=\"token parameter variable\">-DCMAKE_BUILD_TYPE</span><span class=\"token operator\">=</span>Release <span class=\"token parameter variable\">-DCYNDL_ENABLE_VULKAN</span><span class=\"token operator\">=</span>ON <span class=\"token parameter variable\">-DCYNNL_DIR</span><span class=\"token operator\">=</span><span class=\"token punctuation\">..</span>/CyNNL</span><span class=\"code-line\" id=\"L2\" data-line=\"2\">cmake <span class=\"token parameter variable\">--build</span> build/vk <span class=\"token parameter variable\">--target</span> cyndl_vk <span class=\"token parameter variable\">--parallel</span> <span class=\"token number\">2</span></span></code></pre></div><h2 id=\"record\">Enregistrer les passes classiques<a class=\"heading-anchor\" href=\"#/fr/vulkan/record\" aria-label=\"Lien vers Enregistrer les passes classiques\">#</a></h2><ol>\n<li>Incluez <code>&lt;cyndl/vk.hpp&gt;</code>. Alignez <code>VkOptions::config</code> sur le modèle. Dimensionnez séparément les lots d’inférence et d’apprentissage. Désactivez l’apprentissage pour une session exclusivement figée.</li>\n<li>Conservez <code>VkNdlSession</code> entre les images. Appelez <code>beginFrame(slot)</code> une fois la clôture du slot signalée par l’hôte.</li>\n<li>Pour le premier transfert, fournissez une source mappée d’au moins <code>network().uploadStagingBytes()</code> octets. Enregistrez <code>recordUpload</code>, videz les caches des plages non cohérentes et gardez la mémoire jusqu’à la fin des commandes.</li>\n<li>Pour l’apprentissage en direct, enregistrez <code>recordTrain</code> avant <code>recordRenderLighting</code>. Liez des tampons de stockage contigus en disposition scalaire. Un GBuffer occupe 72 octets, un Sample 128, une paire Lobes 24 et un Pixel 16.</li>\n<li>Le moteur soumet les commandes. Synchronisez les consommateurs externes, les transitions et la destruction. Réutilisez les tampons communs de la session dans l’ordre de la file.</li>\n</ol>\n<h2 id=\"quality\">Enregistrer les passes de qualité<a class=\"heading-anchor\" href=\"#/fr/vulkan/quality\" aria-label=\"Lien vers Enregistrer les passes de qualité\">#</a></h2><p>Utilisez <code>&lt;cyndl/quality_vk.hpp&gt;</code> et <code>VkQualitySession</code>. Attendez la fin de la soumission précédente avant <code>beginFrame()</code>. Sélectionnez les points par <code>recordSelect</code>, tracez les surfaces correspondantes dans le moteur puis appelez <code>recordLighting</code> pour la même image. Avec <code>points = 0</code>, l’apprentissage est figé. Pour un modèle guidé, <a href=\"#/fr/guided/inputs\">raccordez les guides facultatifs</a>.</p>\n",
+      "text": "Compiler la cible facultative # Utilisez la même organisation des dépôts , Vulkan 1.3 ou ultérieur et le compilateur Slang. Placez slangc dans le PATH ou indiquez son exécutable avec CYNNL_SLANGC_PATH . L’intégration utilise Slang 2026.23.1. Liez cyndl::vk . sh Copier cmake -S . -B build/vk -G Ninja -DCMAKE_BUILD_TYPE = Release -DCYNDL_ENABLE_VULKAN = ON -DCYNNL_DIR = .. /CyNNL cmake --build build/vk --target cyndl_vk --parallel 2 Enregistrer les passes classiques # Incluez <cyndl/vk.hpp> . Alignez VkOptions::config sur le modèle. Dimensionnez séparément les lots d’inférence et d’apprentissage. Désactivez l’apprentissage pour une session exclusivement figée. Conservez VkNdlSession entre les images. Appelez beginFrame(slot) une fois la clôture du slot signalée par l’hôte. Pour le premier transfert, fournissez une source mappée d’au moins network().uploadStagingBytes() octets. Enregistrez recordUpload , videz les caches des plages non cohérentes et gardez la mémoire jusqu’à la fin des commandes. Pour l’apprentissage en direct, enregistrez recordTrain avant recordRenderLighting . Liez des tampons de stockage contigus en disposition scalaire. Un GBuffer occupe 72 octets, un Sample 128, une paire Lobes 24 et un Pixel 16. Le moteur soumet les commandes. Synchronisez les consommateurs externes, les transitions et la destruction. Réutilisez les tampons communs de la session dans l’ordre de la file. Enregistrer les passes de qualité # Utilisez <cyndl/quality_vk.hpp> et VkQualitySession . Attendez la fin de la soumission précédente avant beginFrame() . Sélectionnez les points par recordSelect , tracez les surfaces correspondantes dans le moteur puis appelez recordLighting pour la même image. Avec points = 0 , l’apprentissage est figé. Pour un modèle guidé, raccordez les guides facultatifs . cmake -S . -B build/vk -G Ninja -DCMAKE_BUILD_TYPE=Release -DCYNDL_ENABLE_VULKAN=ON -DCYNNL_DIR=../CyNNL cmake --build build/vk --target cyndl_vk --parallel 2",
+      "headings": [
+        {
+          "id": "build",
+          "text": "Compiler la cible facultative",
+          "level": 2
+        },
+        {
+          "id": "record",
+          "text": "Enregistrer les passes classiques",
+          "level": 2
+        },
+        {
+          "id": "quality",
+          "text": "Enregistrer les passes de qualité",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2"
+      ],
+      "searchSections": [
+        {
+          "anchor": "build",
+          "start": 32,
+          "end": 434
+        },
+        {
+          "anchor": "record",
+          "start": 471,
+          "end": 1413
+        },
+        {
+          "anchor": "quality",
+          "start": 1450,
+          "end": 1811
+        }
+      ],
+      "languages": [
+        "bash"
+      ],
+      "code": "cmake -S . -B build/vk -G Ninja -DCMAKE_BUILD_TYPE=Release -DCYNDL_ENABLE_VULKAN=ON -DCYNNL_DIR=../CyNNL\ncmake --build build/vk --target cyndl_vk --parallel 2",
+      "assets": [],
+      "links": [
+        "#/fr/quickstart/build",
+        "#/fr/guided/inputs"
+      ],
+      "kind": "guide",
+      "revision": "0fb8f389c978"
+    },
+    {
+      "id": "weights",
+      "title": "Préparer et charger les poids",
+      "description": "Choisir un apprentissage en direct ou un modèle conditionné et respecter sa configuration.",
+      "section": "Manuel",
+      "parent": "overview",
+      "order": 3,
+      "sourceRevision": "1",
+      "locale": "fr",
+      "html": "<h2 id=\"bake\">Modifier la lumière après apprentissage<a class=\"heading-anchor\" href=\"#/fr/weights/bake\" aria-label=\"Lien vers Modifier la lumière après apprentissage\">#</a></h2><p><code>Mode::OnlineLive</code> apprend sur les échantillons fournis pendant le rendu. <code>Mode::BakedConditioned</code> reçoit en plus la direction du soleil, l’heure et quatre intensités de lampe. L’outil <code>cyndl-bake</code> entraîne la scène fournie. Cette commande CPU courte vérifie la création du fichier. Augmentez la couverture et le nombre de pas avant de juger la qualité.</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>sh</span><button type=\"button\" data-copy-code>Copier</button></div><pre><code class=\"language-bash\"><span class=\"code-line\" id=\"L1\" data-line=\"1\">./build/cpu/cyndl-bake <span class=\"token parameter variable\">--backend</span> cpu <span class=\"token parameter variable\">--preset</span> lite <span class=\"token parameter variable\">--steps</span> <span class=\"token number\">2</span> <span class=\"token parameter variable\">--batch</span> <span class=\"token number\">64</span> <span class=\"token parameter variable\">--spp</span> <span class=\"token number\">1</span> <span class=\"token parameter variable\">--output</span> build/cpu/example.cyndl</span></code></pre></div><h2 id=\"custom\">Préparer votre propre scène<a class=\"heading-anchor\" href=\"#/fr/weights/custom\" aria-label=\"Lien vers Préparer votre propre scène\">#</a></h2><p>Liez <code>cyndl::bake</code> et définissez <code>BakeOptions::sampler</code> dans <code>&lt;cyndl/bake.hpp&gt;</code>. Remplissez le lot demandé avec surfaces, conditions lumineuses et deux cibles. Couvrez les vues, les positions du soleil et les combinaisons de lampes utilisées par l’application. Réservez des trajectoires inédites pour vérifier la généralisation.</p>\n<h2 id=\"restore\">Restaurer un modèle d’inférence<a class=\"heading-anchor\" href=\"#/fr/weights/restore\" aria-label=\"Lien vers Restaurer un modèle d’inférence\">#</a></h2><p>Utilisez <code>CpuNdlSession::load(path, expectedConfig)</code> pour rejeter les configurations incompatibles. Sinon, lisez la configuration sur le modèle chargé. Le fichier classique conserve les poids FP16 et un CRC32. Le chargement fige les poids. L’état d’Adam est absent. Le format v1 utilise la direction de vue. Le format v2 peut encoder la direction réfléchie. Fournissez toujours la direction de vue d’origine dans le G-buffer. Seule l’entrée du réseau change.</p>\n",
+      "text": "Modifier la lumière après apprentissage # Mode::OnlineLive apprend sur les échantillons fournis pendant le rendu. Mode::BakedConditioned reçoit en plus la direction du soleil, l’heure et quatre intensités de lampe. L’outil cyndl-bake entraîne la scène fournie. Cette commande CPU courte vérifie la création du fichier. Augmentez la couverture et le nombre de pas avant de juger la qualité. sh Copier ./build/cpu/cyndl-bake --backend cpu --preset lite --steps 2 --batch 64 --spp 1 --output build/cpu/example.cyndl Préparer votre propre scène # Liez cyndl::bake et définissez BakeOptions::sampler dans <cyndl/bake.hpp> . Remplissez le lot demandé avec surfaces, conditions lumineuses et deux cibles. Couvrez les vues, les positions du soleil et les combinaisons de lampes utilisées par l’application. Réservez des trajectoires inédites pour vérifier la généralisation. Restaurer un modèle d’inférence # Utilisez CpuNdlSession::load(path, expectedConfig) pour rejeter les configurations incompatibles. Sinon, lisez la configuration sur le modèle chargé. Le fichier classique conserve les poids FP16 et un CRC32. Le chargement fige les poids. L’état d’Adam est absent. Le format v1 utilise la direction de vue. Le format v2 peut encoder la direction réfléchie. Fournissez toujours la direction de vue d’origine dans le G-buffer. Seule l’entrée du réseau change. ./build/cpu/cyndl-bake --backend cpu --preset lite --steps 2 --batch 64 --spp 1 --output build/cpu/example.cyndl",
+      "headings": [
+        {
+          "id": "bake",
+          "text": "Modifier la lumière après apprentissage",
+          "level": 2
+        },
+        {
+          "id": "custom",
+          "text": "Préparer votre propre scène",
+          "level": 2
+        },
+        {
+          "id": "restore",
+          "text": "Restaurer un modèle d’inférence",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1"
+      ],
+      "searchSections": [
+        {
+          "anchor": "bake",
+          "start": 42,
+          "end": 512
+        },
+        {
+          "anchor": "custom",
+          "start": 543,
+          "end": 866
+        },
+        {
+          "anchor": "restore",
+          "start": 901,
+          "end": 1357
+        }
+      ],
+      "languages": [
+        "bash"
+      ],
+      "code": "./build/cpu/cyndl-bake --backend cpu --preset lite --steps 2 --batch 64 --spp 1 --output build/cpu/example.cyndl",
+      "assets": [],
+      "links": [],
+      "kind": "guide",
+      "revision": "892001236a99"
+    }
+  ]
+}

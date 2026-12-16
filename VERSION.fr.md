@@ -1,0 +1,19 @@
+# CyNDL 0.3.0
+
+[English](VERSION.md) · [README](README.fr.md) · [MIT](LICENSE)
+
+Les sources déclarent la version 0.3.0 dans [CMake](CMakeLists.txt). Elles exigent [CyNNL 0.4.0](https://github.com/MrMybal/CyNNL/tree/e2d1a90b2505ab5409361ef04d010060493e0131). Le lecteur hors ligne est généré avec CyDoc 0.2.0.
+
+## Modes d’éclairage
+
+- Le modèle classique expose deux lobes RVB. Les fichiers utilisant la direction de vue emploient le format v1. L’encodage expérimental de la direction réfléchie utilise le format v2.
+- Le format de qualité v3 ajoute la transmission, avec un réseau commun ou deux réseaux séparant le diffus des reflets et de la transmission. Le profil guidé ajoute des cibles diffuses directes et indirectes en v4, puis un réseau diffus indépendant de la vue en v5.
+- Le profil Vulkan guidé accepte une reconstruction temporelle, un guide de réflexion et les options GTAO et SSGI. Le moteur fournit les échantillons de la scène, le mouvement et les estimations facultatives des sondes.
+
+## Limites
+
+Les profils de qualité exigent OnlineLive. Les poids sauvegardés servent à l’inférence. Ils ne contiennent pas l’état de l’optimiseur. Le profil et l’encodage doivent correspondre au chargement. Les effets en espace écran peuvent perdre des contributions hors champ. La comparaison d’images en vue fixe ne permet pas de juger la stabilité en mouvement.
+
+La distribution source contient des exemples de préréglages. RayXel et Cyveyl sont des applications distinctes. Leurs exécutables et les modèles entraînés ne font pas partie de cette distribution.
+
+[Signaler un problème](https://github.com/MrMybal/CyNDL/issues) en précisant le modèle, le moteur, la résolution et les étapes de reproduction.
