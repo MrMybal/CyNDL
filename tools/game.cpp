@@ -146,7 +146,8 @@ void fixture(const fs::path& dir) {
             auto t = std::bit_cast<std::array<float, 6>>(j ? std::array{labels.specular, labels.transmitted}
                                                            : std::array{labels.diffuse, indirect});
             for (uint k = 0; k < 6; k++)
-                write(truth, qGradient(raw[k], t[k], true));
+                // The PyTorch trainer keeps the plain gradient, and this is its reference.
+                write(truth, qGradient(raw[k], t[k], true, false));
         }
         write(truth, model.infer({&s, 1})[0]);
     }
@@ -216,7 +217,8 @@ void convert(const fs::path& weights, const fs::path& dest, const fs::path& bloc
         rejected = true;
     }
     require(rejected && fixed.frozen() && !hybrid.frozen(), "Incorrect freeze state");
-    require(!hybrid.config().emaWarmup && hybrid.config().mlpRate == QualityModel::hybridMlpRate,
+    require(!hybrid.config().emaWarmup && hybrid.config().mlpRate == QualityModel::hybridMlpRate &&
+                !hybrid.config().rawGradient,
             "Hybrid must retain the pre-trained EMA and MLP");
     require(std::isfinite(hybrid.train(probe, samples, direct)), "Hybrid training failed");
     for (uint j = 0; j < 2; j++) {

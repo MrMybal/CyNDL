@@ -79,6 +79,28 @@ int main() try {
         std::filesystem::remove(path);
         test(rejected, "View-independent weights accepted as v4");
     }
+    {
+        // A dark view. The first prediction is far too bright and the optimizer
+        // overshoots below the target. With the Softplus gradient the output
+        // stayed at zero. It must come back.
+        QualitySurface surface{};
+        surface.g.depth = 1;
+        surface.g.view = surface.g.normal = {0, 0, 1};
+        surface.kd = {.5f, .5f, .5f};
+        QualityConfig c;
+        c.guided = c.separate = c.stableDiffuse = true;
+        QualityModel dark(c);
+        Vector<QualitySurface> g(256, surface);
+        for (uint i = 0; i < g.size(); ++i)
+            g[i].g.position = {float(i % 16) / 8 - 1, float(i / 16) / 8 - 1, 0};
+        Vector<QualitySample> samples(g.size());
+        for (uint i = 0; i < g.size(); ++i)
+            samples[i] = {i, {{.01f, .01f, .01f}, {}, {}}};
+        Vector<Vec3> measured(g.size(), {});
+        for (int step = 0; step < 240; ++step)
+            dark.train(g, samples, measured);
+        test(std::abs(dark.infer(g)[100].diffuse.x - .01f) < .002f, "Dark view went black");
+    }
     QualitySurface s{};
     s.g.depth = 1;
     s.g.view = s.g.normal = {0, 0, 1};

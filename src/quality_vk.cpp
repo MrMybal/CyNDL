@@ -13,8 +13,9 @@ struct QParams {
     uint reconstruct = 0, track = 0, reuse = 0;
     uint screen = 0;
     float pixelSpread = 0.f, radius = 0.f;
+    uint rawGradient = 0;
 };
-static_assert(sizeof(QParams) == 120);
+static_assert(sizeof(QParams) == 124);
 constexpr uint cacheSize = 65536;
 void need(bool test, const char* why) {
     if (!test)
@@ -104,6 +105,7 @@ struct VkQualitySession::Impl {
         pc.history = uint(history);
         pc.separate = uint(cfg.separate);
         pc.logged = uint(cfg.logHDR);
+        pc.rawGradient = uint(cfg.rawGradient);
         pc.contract = uint(cfg.base.contract);
         pc.direction = uint(cfg.base.direction);
         // Selection and lighting both decode the same history layout.

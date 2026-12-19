@@ -54,12 +54,15 @@ hub = rewrite(hub, "q.seed = cfg.seed;", """q.seed = cfg.seed;
             extern bool pilotHybrid;
             extern float pilotMlpRate;
             q.emaWarmup = !pilotHybrid;
+            if (pilotHybrid) q.rawGradient = false;
+            else if (const char* v = std::getenv("CYNDL_RAW_GRADIENT")) q.rawGradient = v[0] != '0';
+            if (const char* v = std::getenv("CYNDL_EMA_DECAY")) q.base.emaDecay = std::stof(v);
             if (pilotHybrid) q.mlpRate = pilotMlpRate;""")
 hub = rewrite(hub, "cyndl::QualityModel initial(q);", """
             auto initial = pilotModel.empty() ? cyndl::QualityModel(q) :
                 (pilotHybrid ? cyndl::QualityModel::loadHybrid(pilotModel, q, pilotMlpRate)
                              : cyndl::QualityModel::load(pilotModel, q));""")
-(out / "NeuralHub.cpp").write_text(hub, encoding="utf-8")
+(out / "NeuralHub.cpp").write_text("#include <cstdlib>\n#include <string>\n" + hub, encoding="utf-8")
 src = root / "tools/rayxel_pilot.cpp"
 cmd = next(e["command"] for e in commands if e["file"].endswith("RenderSession.cpp"))
 # Reuse the include paths and just the macros needed for this local build.

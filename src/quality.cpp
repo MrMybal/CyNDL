@@ -111,7 +111,7 @@ float QualityModel::train(std::span<const QualitySurface> g, std::span<const Qua
             float t = y[j][k], z = grad[k];
             if (t >= 0)
                 squared += (t - z) * (t - z);
-            grad[k] = qGradient(z, t, cfg_.logHDR) / float(grad.size());
+            grad[k] = qGradient(z, t, cfg_.logHDR, cfg_.rawGradient) / float(grad.size());
         }
         auto r = networks_[j].trainStepFromOutputGrad(x, grad, uint(samples.size()), 0, 1.f,
                                                       squared / float(grad.size()));
@@ -233,6 +233,8 @@ QualityModel QualityModel::loadHybrid(const std::filesystem::path& path, const Q
     // A trained EMA should not be 9/11 overwritten by the first fresh Adam step.
     cfg.emaWarmup = false;
     cfg.mlpRate = mlpRate;
+    // The grids start from trained values. The plain gradient measured better there.
+    cfg.rawGradient = false;
     auto model = load(path, cfg);
     model.frozen_ = false;
     return model;

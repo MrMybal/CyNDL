@@ -11,6 +11,7 @@ struct QualityParams {
     uint reconstruct,track,reuse;
     uint screen;
     float pixelSpread,radius;
+    uint rawGradient;
 };
 [[vk::push_constant]] ConstantBuffer<QualityParams> q;
 struct History {
@@ -289,7 +290,7 @@ void QualityPrepare(uint i:SV_DispatchThreadID){
 [[vk::binding(2)]] RWStructuredBuffer<float> gradient;
 [numthreads(128,1,1)]
 void QualityGradient(uint i:SV_DispatchThreadID) {
-    if(i<q.count) gradient[i]=qGradient(trainingOutput[i],label[i],q.logged!=0)/float(q.count);
+    if(i<q.count) gradient[i]=qGradient(trainingOutput[i],label[i],q.logged!=0,q.rawGradient!=0)/float(q.count);
 }
 #endif
 #if defined(PASS_QualityPack) || defined(PASS_QualityResolve)

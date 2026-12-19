@@ -88,13 +88,15 @@ Radiance qLabels(QualitySurface a, Radiance light, bool logged) {
     if (a.g.depth<=0) r.diffuse=r.specular=r.transmitted=rgb(-1.f);
     return r;
 }
-float qGradient(float pred,float target,bool logged) {
+float qGradient(float pred,float target,bool logged,bool raw) {
     if (target<0.f) return 0.f;
-    if (!logged) return 2.f*(pred-target)/(pred*pred+.08f);
     // d/dz [z*ln2 + (1+y)*2^-z], where z=log2(1+p). With noisy labels
     // the optimum is the arithmetic mean of y rather than its geometric mean.
     // Limit only the gradient ratio for rare outliers, never the saved HDR.
-    return .69314718f*(1.f-exp2(min(6.f,target-pred)));
+    float g = logged ? .69314718f*(1.f-exp2(min(6.f,target-pred))) : 2.f*(pred-target)/(pred*pred+.08f);
+    // The network multiplies by the Softplus slope 1-exp(-pred). Cancel it down
+    // to a black floor, so a prediction that fell too low can still come back.
+    return raw ? g/max(1e-4f,1.f-exp(-pred)) : g;
 }
 Radiance qModulate(QualitySurface s, Radiance a) {
     Radiance r = {s.kd * a.diffuse, qDivisor(qFresnel(s)) * a.specular, s.kt * a.transmitted};

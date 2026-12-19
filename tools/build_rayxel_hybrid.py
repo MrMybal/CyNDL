@@ -52,6 +52,7 @@ def hub_source(hub):
             if (hybrid) {
                 q.emaWarmup = false;
                 q.mlpRate = cyndl::QualityModel::hybridMlpRate;
+                q.rawGradient = false;
             }""")
     src = replace_once(src, "cyndl::QualityModel initial(q);", r"""
             auto initial = hybrid && !keepWeights
