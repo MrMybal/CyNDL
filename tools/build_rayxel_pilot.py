@@ -49,6 +49,14 @@ session = rewrite(session, "// Transition all AOV + display textures to General 
     // Transition all AOV + display textures to General layout""")
 (out / "RenderSession.cpp").write_text(session, encoding="utf-8")
 hub = (rx / "src/neural/NeuralHub.cpp").read_text(encoding="utf-8-sig")
+# Experiments only: train and run with the bounds of the played area.
+hub = rewrite(hub, "        switch (model) {\n        case NdlModel::Lite: options.config.preset",
+              """        if (const char* v = std::getenv("CYNDL_BOUNDS")) {
+            auto& b = options.config.bounds;
+            std::sscanf(v, "%f %f %f %f %f %f", &b.lo.x, &b.lo.y, &b.lo.z, &b.hi.x, &b.hi.y, &b.hi.z);
+        }
+        switch (model) {
+        case NdlModel::Lite: options.config.preset""")
 hub = rewrite(hub, "q.seed = cfg.seed;", """q.seed = cfg.seed;
             extern std::string pilotModel;
             extern bool pilotHybrid;
@@ -57,12 +65,18 @@ hub = rewrite(hub, "q.seed = cfg.seed;", """q.seed = cfg.seed;
             if (pilotHybrid) q.rawGradient = false;
             else if (const char* v = std::getenv("CYNDL_RAW_GRADIENT")) q.rawGradient = v[0] != '0';
             if (const char* v = std::getenv("CYNDL_EMA_DECAY")) q.base.emaDecay = std::stof(v);
-            if (pilotHybrid) q.mlpRate = pilotMlpRate;""")
+            if (pilotHybrid) q.gridRate = cyndl::QualityModel::hybridGridRate;
+            if (const char* v = std::getenv("CYNDL_GRID_RATE")) q.gridRate = std::stof(v);
+            if (pilotHybrid) q.mlpRate = pilotMlpRate;
+            if (!pilotModel.empty()) {
+                static const auto trained = cyndl::QualityModel::snapshotBounds(pilotModel);
+                q.base.bounds = trained;
+            }""")
 hub = rewrite(hub, "cyndl::QualityModel initial(q);", """
             auto initial = pilotModel.empty() ? cyndl::QualityModel(q) :
-                (pilotHybrid ? cyndl::QualityModel::loadHybrid(pilotModel, q, pilotMlpRate)
+                (pilotHybrid ? cyndl::QualityModel::loadHybrid(pilotModel, q, pilotMlpRate, q.gridRate)
                              : cyndl::QualityModel::load(pilotModel, q));""")
-(out / "NeuralHub.cpp").write_text("#include <cstdlib>\n#include <string>\n" + hub, encoding="utf-8")
+(out / "NeuralHub.cpp").write_text("#include <cstdio>\n#include <cstdlib>\n#include <string>\n" + hub, encoding="utf-8")
 src = root / "tools/rayxel_pilot.cpp"
 cmd = next(e["command"] for e in commands if e["file"].endswith("RenderSession.cpp"))
 # Reuse the include paths and just the macros needed for this local build.

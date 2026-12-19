@@ -263,6 +263,11 @@ def run(args):
     np.random.seed(42)
     random.seed(42)
     ds = Dataset(args.data or args.fixture)
+    if args.bounds:
+        # The engine must initialize CyNDL with these same bounds.
+        ds.bounds = np.array(args.bounds, dtype="<f4")
+        check(np.isfinite(ds.bounds).all() and (ds.bounds[:3] < ds.bounds[3:]).all(), "bounds")
+        ds.meta["bounds"] = ds.bounds.tolist()
     bounds = torch.tensor(ds.bounds, device=device)
     model = Game().to(device)
     seed = (args.fixture / "seed.bin").read_bytes()
@@ -285,7 +290,7 @@ def run(args):
     ], lr=.006, betas=(.9, .99), eps=1e-8, weight_decay=1e-6, foreach=False)
     scaler = torch.amp.GradScaler("cuda", enabled=args.amp, init_scale=32.)
     config = dict(model="Game-Balanced-Quality-v5", scene=ds.meta["scene"], bounds=ds.meta["bounds"],
-                  seed=42, ema=.985, batch=args.batch, amp=args.amp, device=gpu,
+                  seed=42, ema=.985, batch=args.batch, amp=args.amp, device=gpu, shuffle=args.shuffle,
                   torch=str(torch.__version__), data=ds.signature, seed_sha256=hashlib.sha256(seed).hexdigest())
     start, seconds, history = 0, 0., []
     if args.resume:
@@ -329,15 +334,23 @@ def run(args):
         history.append([0, evaluate()])
     print("start", start, "EMA MSE", history[-1][1], flush=True)
     previous = None
+    if args.shuffle:
+        # One view per step makes consecutive steps pull the shared MLP toward
+        # different views. Draw every batch from all the training views instead.
+        loaded = [ds.read(block, device)[1:] for block in train]
+        packed = torch.cat([pack(s, bounds) for s, _ in loaded])
+        target = torch.cat([labels(s, l) for s, l in loaded])
+        del loaded
     sync()
     tick = time.perf_counter()
     for step in range(start+1, args.steps+1):
-        block = random.choices(train, cum_weights=cumulative)[0]
-        if block != previous:
-            _, surface, light = ds.read(block, device)
-            packed, target = pack(surface, bounds), labels(surface, light)
-            previous = block
-        idx = torch.randint(len(surface), (args.batch,), device=device)
+        if not args.shuffle:
+            block = random.choices(train, cum_weights=cumulative)[0]
+            if block != previous:
+                _, surface, light = ds.read(block, device)
+                packed, target = pack(surface, bounds), labels(surface, light)
+                previous = block
+        idx = torch.randint(len(packed), (args.batch,), device=device)
         x, t = packed[idx], target[idx]
         opt.zero_grad(set_to_none=True)
         z = model(x, args.amp)[0]
@@ -391,6 +404,9 @@ if __name__ == "__main__":
     cli.add_argument("--interval", type=int, default=32)
     cli.add_argument("--batch", type=int, default=4096)
     cli.add_argument("--amp", action="store_true")
+    cli.add_argument("--shuffle", action="store_true", help="draw each batch from all training views")
+    cli.add_argument("--bounds", type=float, nargs=6, metavar="V",
+                     help="position bounds of the played area instead of the scene bounds of the manifest")
     cli.add_argument("--resume", action="store_true")
     cli.add_argument("--verify", type=Path)
     run(cli.parse_args())

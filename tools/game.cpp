@@ -218,7 +218,7 @@ void convert(const fs::path& weights, const fs::path& dest, const fs::path& bloc
     }
     require(rejected && fixed.frozen() && !hybrid.frozen(), "Incorrect freeze state");
     require(!hybrid.config().emaWarmup && hybrid.config().mlpRate == QualityModel::hybridMlpRate &&
-                !hybrid.config().rawGradient,
+                hybrid.config().gridRate == QualityModel::hybridGridRate && !hybrid.config().rawGradient,
             "Hybrid must retain the pre-trained EMA and MLP");
     require(std::isfinite(hybrid.train(probe, samples, direct)), "Hybrid training failed");
     for (uint j = 0; j < 2; j++) {

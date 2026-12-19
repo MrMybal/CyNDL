@@ -51,7 +51,16 @@ def hub_source(hub):
             const bool hybrid = hybrid_viewer::enabled(cfg);
             if (hybrid) {
                 q.emaWarmup = false;
+                // The weights are trained on the played area, not on the whole scene.
+                static std::filesystem::path seen;
+                static cyndl::Bounds trained;
+                if (seen != hybrid_viewer::snapshot) {
+                    trained = cyndl::QualityModel::snapshotBounds(hybrid_viewer::snapshot);
+                    seen = hybrid_viewer::snapshot;
+                }
+                q.base.bounds = trained;
                 q.mlpRate = cyndl::QualityModel::hybridMlpRate;
+                q.gridRate = cyndl::QualityModel::hybridGridRate;
                 q.rawGradient = false;
             }""")
     src = replace_once(src, "cyndl::QualityModel initial(q);", r"""

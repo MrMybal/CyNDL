@@ -49,6 +49,20 @@ int main() try {
         game.save(path);
         auto restored = QualityModel::load(path, c);
         test(std::abs(restored.infer(g, probes)[0].diffuse.x - guided[0].diffuse.x) < .03f, "Guided snapshot");
+        auto faster = c;
+        faster.base.emaDecay = .5f;
+        test(QualityModel::load(path, faster).config().base.emaDecay == .5f, "Snapshot locked the EMA decay");
+        test(QualityModel::snapshotBounds(path) == c.base.bounds, "Snapshot bounds");
+        auto part = path;
+        part += ".part";
+        test(!std::filesystem::exists(part), "Temporary snapshot left behind");
+        std::string why;
+        try {
+            QualityModel::load(part, c);
+        } catch (const std::invalid_argument& e) {
+            why = e.what();
+        }
+        test(why == "Cannot open quality weights", "Missing snapshot reported as incompatible");
         c.guided = false;
         rejected = false;
         try {

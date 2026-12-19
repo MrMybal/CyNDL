@@ -59,5 +59,20 @@ if(CYNDL_BUILD_TESTS)
         target_link_libraries(cyndl-tests-quality-vk PRIVATE cyndl::bake)
         target_link_libraries(cyndl-tests-vulkan PRIVATE cyndl::bake)
         add_test(NAME vulkan COMMAND cyndl-tests-vulkan)
+        # The Quality session picks its GPU by name, for example -DCYNDL_TEST_DEVICE=3090.
+        set(CYNDL_TEST_DEVICE "" CACHE STRING "Device name filter for the quality-vk test")
+        if(CYNDL_TEST_DEVICE)
+            add_test(NAME quality-vk COMMAND cyndl-tests-quality-vk ${CYNDL_TEST_DEVICE})
+        endif()
+    endif()
+    # The trainer test needs PyTorch. Skip it where the interpreter has none.
+    find_package(Python3 COMPONENTS Interpreter)
+    if(TARGET cyndl-game AND Python3_FOUND)
+        execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy, torch"
+                        RESULT_VARIABLE CYNDL_NO_TORCH OUTPUT_QUIET ERROR_QUIET)
+        if(NOT CYNDL_NO_TORCH)
+            add_test(NAME game-python COMMAND ${Python3_EXECUTABLE} -B
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/game_test.py $<TARGET_FILE:cyndl-game>)
+        endif()
     endif()
 endif()

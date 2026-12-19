@@ -4,8 +4,39 @@ Le 19 décembre 2026, deux modèles distincts ont été entraînés sur la NVIDI
 
 | Scène | Poids v5 | Checkpoint de reprise | Comparateur autonome |
 |---|---|---|---|
-| Sponza Colorful Curtains | [Étape 4 000](../results/game/sponza/selected/model.cyndl) | [Étape 4 000](../results/game/sponza/step4000/resume.pt) | [Sponza](../results/game/sponza/Sponza.html) |
-| Jungle Ruins, pyramide | [Étape 3 700](../results/game/jungle/selected/model.cyndl) | [Étape 4 000](../results/game/jungle/step4000/resume.pt) | [Jungle](../results/game/jungle/Jungle.html) |
+| Sponza Colorful Curtains | [Étape 4 000](../results/game/sponza/selected-v1/model.cyndl) | [Étape 4 000](../results/game/sponza/step4000/resume.pt) | [Sponza](../results/game/sponza/Sponza.html) |
+| Jungle Ruins, pyramide | [Étape 3 700](../results/game/jungle/selected-v1/model.cyndl) | [Étape 4 000](../results/game/jungle/step4000/resume.pt) | [Jungle](../results/game/jungle/Jungle.html) |
+
+Ce tableau et les sections plus bas décrivent la première livraison, conservée dans `selected-v1`. Les dossiers `selected` contiennent désormais les poids de la révision ci-dessous.
+
+## Révision : changements de vue, mélange global et bornes de zone
+
+Mesures du pilote sur RTX 3090, 640 × 640, profil Jeu, PSNR d’affichage face à une référence de 256 chemins par pixel. Un changement de vue reste 120 images sur une vue, se déplace en 30 images puis reste 120 images sur la suivante.
+
+**Hybrid.** Le MLP est partagé par toutes les positions. Son apprentissage en ligne sur une vue décalait la luminosité de la suivante. `loadHybrid` le fige et les grilles apprennent à 0,004 au lieu de 0,008. Le tableau utilise les poids de la première livraison.
+
+| Arrivée sur la nouvelle vue, 1re image | Figé | Hybrid avant | Hybrid après |
+|---|---:|---:|---:|
+| Sponza, sombre vers claire | 30,46 | 22,85 | 30,48 |
+| Sponza, claire vers sombre | 30,78 | 28,86 | 30,58 |
+| Sponza, deux vues de validation | 31,32 | 29,66 | 31,40 |
+| Jungle, sombre vers claire | 22,69 | 21,96 | 22,52 |
+| Jungle, claire vers sombre | 27,56 | 27,22 | 27,42 |
+
+Avec ces éclairages fixes, Hybrid reste au niveau du figé, à ±0,3 dB selon la vue. Son intérêt est un éclairage qui s’écarte du préentraînement, ce que ces deux scènes ne mesurent pas.
+
+**Mode en ligne sans poids préentraînés.** Sur une vue sombre la sortie restait noire : la Softplus de sortie saturait après un dépassement d’Adam et ne recevait plus de gradient. `QualityConfig::rawGradient` divise le gradient par la pente de la Softplus. Sur Sponza, la vue sombre passe de 17,72 à 30,17 dB après 120 images et l’arrivée sur la vue claire de 5,64 à 13,65 dB. Avec `emaDecay` à 0,95 au lieu de 0,985 dans le moteur, cette arrivée monte à 17,07 dB pour 12 à 35 % de scintillement en plus, stabilisation active.
+
+**Poids.** `game.py --shuffle` tire chaque lot dans toutes les vues d’apprentissage. Pour Jungle, `--bounds` remplace les bornes de la scène, 8 005 × 167 × 3 048 m, par celles de la zone parcourue, 121 × 18 × 93 m : les cellules les plus fines passent de 26 m à 0,4 m de large. Entraînement local CPU FP32, 4 000 étapes, meilleur palier sur la validation.
+
+| Scène | Entraînement | MSE validation | Parcours de test, figé | Quatre ou deux vues de référence, figé |
+|---|---|---:|---:|---:|
+| Sponza | Première livraison | 0,007078 | 27,07 | 29,28 |
+| Sponza | Mélange global | 0,006173 | 27,39 | 29,54 |
+| Jungle | Première livraison | 0,010067 | 25,54 | 25,05 |
+| Jungle | Mélange global, bornes de zone | 0,006059 | 26,63 | 26,41 |
+
+Le moteur doit créer la configuration avec les bornes du fichier, lues par `QualityModel::snapshotBounds`. Avec les bornes de la scène, `load` refuse le fichier de Jungle. Hors de la zone, les positions sont ramenées à son bord. En mode en ligne aussi, passer les bornes de la zone jouée plutôt que celles de la scène donne sur Jungle 27,29 dB au lieu de 25,94 à la dernière image du parcours.
 
 ## Tester Hybrid dans RayXel Sandbox
 
