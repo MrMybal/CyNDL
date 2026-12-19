@@ -228,10 +228,103 @@ void quality(Headless& device, bool split, bool guided = false) {
     verifyBatch(batch);
     std::cout << "camera replay: " << batch << " -> " << (batch + batch / 2) << " -> " << batch << std::endl;
 }
+// Compare the synthetic fixture or a complete 96 x 96 RayXel training view.
+void offline(Headless& device, const char* snapshot, const char* block, const char* boundsFile) {
+    const auto& ctx = device.context();
+    QualityConfig cfg;
+    cfg.base.emaDecay = .985f;
+    cfg.separate = cfg.guided = cfg.stableDiffuse = true;
+    if (boundsFile) {
+        std::ifstream bounds(boundsFile);
+        auto& b = cfg.base.bounds;
+        ensure(bool(bounds >> b.lo.x >> b.lo.y >> b.lo.z >> b.hi.x >> b.hi.y >> b.hi.z), "Invalid bounds");
+    }
+    const Extent size = boundsFile ? Extent{96, 96} : Extent{16, 8};
+    const uint n = size.count();
+    Vector<QualitySurface> g(n);
+    Vector<QualitySample> samples(n);
+    Vector<Vec3> direct(n);
+    std::ifstream in(block, std::ios::binary);
+    std::set<uint> pixels;
+    for (uint i = 0; i < n; ++i) {
+        QualitySurface surface{};
+        in.read(reinterpret_cast<char*>(&surface), sizeof(surface));
+        in.read(reinterpret_cast<char*>(&samples[i]), sizeof(QualitySample));
+        in.read(reinterpret_cast<char*>(&direct[i]), sizeof(Vec3));
+        const auto id = samples[i].pixel;
+        ensure(in && id < n && pixels.insert(id).second, "Invalid Game view");
+        g[id] = surface;
+    }
+    ensure(in.peek() == std::char_traits<char>::eof(), "Unexpected point count");
+    auto surface = buffer(ctx, n * sizeof(QualitySurface), true);
+    auto targets = buffer(ctx, n * sizeof(QualitySample), true);
+    auto measure = buffer(ctx, n * sizeof(Vec3), true);
+    auto hdr = buffer(ctx, n * sizeof(Pixel), true);
+    auto r = buffer(ctx, n * sizeof(Radiance), true);
+    check(surface.uploadHost(g.data(), surface.size()));
+    check(targets.uploadHost(samples.data(), targets.size()));
+    check(measure.uploadHost(direct.data(), measure.size()));
+    QualityFrame frame{size, surface.slice(), targets.slice(), hdr.slice(), r.slice(), Resolution::Full, 0, 1,
+                       false};
+    frame.directDiffuse = measure.slice();
+    auto hybrid = QualityModel::loadHybrid(snapshot, cfg);
+    VkQualitySession session(ctx, hybrid.config(), n, n);
+    auto upload = [&](const QualityModel& cpu) {
+        session.beginFrame();
+        for (uint j = 0; j < cfg.count(); ++j) {
+            auto staging = buffer(ctx, session.network(j).uploadStagingBytes(), true);
+            void* data = nullptr;
+            ensure(ctx.table().vkMapMemory(ctx.device(), staging.memory(), 0, VK_WHOLE_SIZE, 0, &data) ==
+                       VK_SUCCESS,
+                   "Map failed");
+            device.submit([&](auto cmd) { session.recordUpload(cmd, cpu, j, {staging.slice(), data}); });
+            ctx.table().vkUnmapMemory(ctx.device(), staging.memory());
+        }
+    };
+    auto render = [&]() {
+        session.beginFrame();
+        device.submit([&](auto cmd) {
+            session.recordLighting(cmd, frame);
+            ctx.barrierToHost(cmd);
+        });
+        return read<Pixel>(hdr);
+    };
+    auto fixed = QualityModel::load(snapshot, session.config());
+    upload(fixed);
+    const auto expected = fixed.infer(g);
+    const auto first = render();
+    ensure(rmse(first, render(), false) == 0., "Frozen inference changed");
+    double peak = 0, sum = 0, scaled = 0;
+    for (uint i = 0; i < n; ++i) {
+        auto ref = composite(g[i], expected[i]);
+        auto d = first[i].litHDR - ref;
+        for (auto [err, value] : {std::pair{d.x, ref.x}, {d.y, ref.y}, {d.z, ref.z}}) {
+            double e = std::abs(err);
+            ensure(std::isfinite(e), "Invalid Vulkan output");
+            peak = std::max(peak, e);
+            sum += e;
+            scaled = std::max(scaled, e / (1 + std::abs(value)));
+        }
+    }
+    std::cout << "v5 Vulkan HDR max=" << peak << " mean=" << sum / (3 * n) << " max/(1+|ref|)=" << scaled
+              << std::endl;
+    ensure(scaled < .02, "Vulkan offline snapshot mismatch");
+    upload(hybrid);
+    ensure(rmse(first, render(), false) == 0., "Hybrid initialization changed");
+    frame.points = n;
+    auto changed = rmse(first, render(), false);
+    ensure(std::isfinite(changed) && changed > 0, "Hybrid did not learn");
+    std::cout << "Hybrid step HDR RMSE vs frozen=" << changed << std::endl;
+}
 int main(int argc, char** argv) try {
-    ensure(argc == 2 && argv[1][0], "Specify a Vulkan device name filter");
+    ensure((argc == 2 || argc == 4 || argc == 5) && argv[1][0],
+           "Specify device filter [snapshot.cyndl train.bin [bounds.txt]]");
     Headless device(argv[1]);
     std::cout << device.context().capabilities().deviceName << std::endl;
+    if (argc >= 4) {
+        offline(device, argv[2], argv[3], argc == 5 ? argv[4] : nullptr);
+        return 0;
+    }
     quality(device, false);
     quality(device, true);
     quality(device, true, true);

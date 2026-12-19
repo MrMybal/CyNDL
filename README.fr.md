@@ -20,6 +20,9 @@
 
 CyNDL est une bibliothèque C++20 pour les moteurs de rendu. Elle apprend l’éclairage des surfaces visibles à partir de chemins tracés et reconstruit une image HDR linéaire depuis un G-buffer. Le moteur fournit la visibilité primaire. Les versions CPU et Vulkan partagent la même configuration de modèle.
 
+Le [guide de préentraînement Game Balanced](docs/pretraining.fr.md) décrit le contrat RayXel, la comparaison C++ / PyTorch, la reprise et le chargement Vulkan des poids Quality v5.
+Le [bilan sur Sponza et Jungle Ruins](docs/pilote-rayxel.fr.md) présente les entraînements sur L4 et les résultats du rendu sur RTX 3090.
+
 > **CyNDL 0.3.0 exige CyNNL 0.4.0.** Utilisez la révision exacte indiquée ci-dessous. Consultez les [notes de version et limites](VERSION.fr.md) et le [suivi des problèmes](https://github.com/MrMybal/CyNDL/issues).
 
 <p align="center"><a href="Documentation/Documentation.html#/fr/overview/compare"><img src="Documentation/DocData/assets/images/showcase.png" width="512" alt="Éclairage à deux réseaux sur une sphère de verre et un panneau métallique dans RayXel Showcase"></a></p>

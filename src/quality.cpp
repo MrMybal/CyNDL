@@ -31,8 +31,9 @@ cynnl::NetworkConfig qualityNetwork(const QualityConfig& c, uint i) {
         n.encoding.slices.erase(n.encoding.slices.begin() + 1);
     n.mlp.outputDim = c.separate ? (i == 0 && !c.guided ? 3 : 6) : 9;
     n.loss = cynnl::LossType::External;
-    n.optimizer.learningRate = .006f;
+    n.optimizer.learningRate = c.mlpRate;
     n.optimizer.encodingLearningRate = .008f;
+    n.ema.biasCorrectedWarmup = c.emaWarmup;
     n.seed = c.seed + uint64_t(i);
     return n;
 }
@@ -148,7 +149,7 @@ Vector<Radiance> QualityModel::infer(std::span<const QualitySurface> g, std::spa
     }
     return result;
 }
-// Version 3 is an inference snapshot. No implicit interpretation as six-output weights.
+// Versions 3 (quality), 4 (guided) and 5 (stable diffuse) are inference snapshots.
 namespace {
 using Bytes = Vector<uint8_t>;
 Bytes header(const QualityConfig& cfg) {
@@ -225,5 +226,15 @@ QualityModel QualityModel::load(const std::filesystem::path& path, const Quality
     }
     q.frozen_ = true;
     return q;
+}
+QualityModel QualityModel::loadHybrid(const std::filesystem::path& path, const QualityConfig& expected,
+                                      float mlpRate) {
+    auto cfg = expected;
+    // A trained EMA should not be 9/11 overwritten by the first fresh Adam step.
+    cfg.emaWarmup = false;
+    cfg.mlpRate = mlpRate;
+    auto model = load(path, cfg);
+    model.frozen_ = false;
+    return model;
 }
 } // namespace cyndl
