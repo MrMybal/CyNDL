@@ -258,4 +258,17 @@ QualityModel QualityModel::loadHybrid(const std::filesystem::path& path, const Q
     model.frozen_ = false;
     return model;
 }
+QualityModel QualityModel::loadDecoder(const std::filesystem::path& path, const QualityConfig& expected) {
+    auto source = expected;
+    source.base.bounds = snapshotBounds(path);
+    const auto trained = load(path, source);
+    QualityModel model(expected);
+    for (uint k = 0; k < expected.count(); ++k) {
+        auto& n = model.networks_[k];
+        n.mlpMasterParams() = trained.networks_[k].mlpMasterParams();
+        n.mlpEmaParams() = n.mlpMasterParams();
+        n.syncDerivedWeights();
+    }
+    return model;
+}
 } // namespace cyndl

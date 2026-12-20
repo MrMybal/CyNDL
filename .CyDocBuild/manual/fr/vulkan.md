@@ -28,3 +28,7 @@ cmake --build build/vk --target cyndl_vk --parallel 2
 ## Enregistrer les passes de qualité {#quality}
 
 Utilisez `<cyndl/quality_vk.hpp>` et `VkQualitySession`. Attendez la fin de la soumission précédente avant `beginFrame()`. Sélectionnez les points par `recordSelect`, tracez les surfaces correspondantes dans le moteur puis appelez `recordLighting` pour la même image. Avec `points = 0`, l’apprentissage est figé. Pour un modèle guidé, [raccordez les guides facultatifs](doc:guided#inputs).
+
+Pour mesurer le coût de chaque étape, appelez `setProfiling(true)` : `recordLighting` entoure alors ses passes d’horodatages GPU, et `timings()` donne en millisecondes ceux de l’image précédente, lus par `beginFrame()`. Les étapes sont `prepare`, `train`, `pack`, `infer`, `resolve`, `gather`, `filter`, `correct` et `residual`.
+
+Pour corriger l’image là où le modèle n’a pas encore appris, donnez à `QualityFrame::correction` le nombre d’échantillons tracés à utiliser, pris au début de `samples`. Ce sont en général les points d’apprentissage de l’image. `recordLighting` les compare à la prédiction et ajoute l’écart à `hdr`, `reconstructed` et `screenOutput` quand il dépasse le bruit. `radiance` et l’apprentissage ne changent pas. Avec `points = 0`, la correction fonctionne aussi sur des poids figés. `correction` peut dépasser `points` : `recordSelect` accepte jusqu’à un point par pixel, l’apprentissage prend alors ses points parmi tous ces échantillons, un sur `correction / points`, et `directDiffuse` contient une entrée par échantillon.

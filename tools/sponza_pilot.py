@@ -17,7 +17,34 @@ SAVED = (1, 29, 30, 119, 120)
 BOUNDS = [-16.2555752, -1.14113498, -9.41208744, 20.0113049, 18.7672291, 14.3739328]
 
 
-def cameras():
+# The first ten paths stay in the nave. A model trained on them alone shows
+# blotches wherever the player walks next: these cover the side arcades, the
+# ambulatories, the upper galleries and the nave seen from above.
+WIDE = [
+    ((-10,1.6,4.5),(-4,2.4,4.4),(10.5,1.7,4.6),(16.5,2.6,4.8)),
+    ((10.5,1.7,4.4),(4.5,4.2,4.6),(-10,1.6,4.7),(-16,4,4.3)),
+    ((-10,1.6,-5.2),(-4,2.5,-5),(10.5,1.7,-5.3),(16.5,2.2,-5.5)),
+    ((10.5,1.8,-5.4),(4.5,4.3,-5.2),(-10,1.5,-5),(-16,4.1,-5.4)),
+    ((-9,1.7,4.8),(-5,1,-2),(10,1.6,4.2),(14,.8,-1)),
+    ((10,1.7,-5.6),(6,1.2,2),(-9,1.6,-4.6),(-13,.9,1)),
+    ((-8,1.5,4),(-4,.5,6.5),(9,1.6,5),(13,3.5,6.3)),
+    ((9,1.5,-4.4),(5,3.5,-7),(-8,1.6,-5.6),(-12,.5,-6.8)),
+    ((-10.3,1.7,-5),(-4,2,-3),(-10.3,1.7,5),(-4,2.6,3)),
+    ((12.3,1.7,-5),(6,2.4,-5.5),(12.3,1.7,5),(6,2,5.5)),
+    ((-10,6.3,4.6),(-4,6.6,4.5),(11,6.3,4.6),(17,6.9,4.7)),
+    ((11,6.3,-5.2),(5,6.8,-5.1),(-10,6.3,-5.2),(-16,6.4,-5.3)),
+    ((-4,6.4,3.8),(-1,1,-1),(9,6.4,3.8),(12,2,-2)),
+    ((9,6.4,-4.2),(6,1.5,1),(-4,6.4,-4.2),(-7,3,2)),
+    ((-8.5,6.3,-5),(-2,6,-2),(-8.5,6.3,5),(-2,5,2)),
+    ((-4,8,0),(4,1,1.5),(9,9,-.3),(1,2,-2)),
+    ((9,7,.5),(0,6.5,-4),(-4,7.5,0),(-10,6,4)),
+    # Validation only.
+    ((-7,1.8,4.3),(-1,3,4.6),(8,1.7,4.8),(14,2.2,4.4)),
+    ((9,1.6,-5),(3,2.8,-5.3),(-7,1.9,-5.4),(-13,3.2,-5.1)),
+    ((-7,6.4,4.4),(-1,6,4),(8,6.4,4.8),(14,6.6,4.4))]
+
+
+def cameras(wide=False):
     # Eye and target interpolate along separate, disjoint trajectories in metres.
     paths = [
         ((-8.6,1.54,-.32),(-2.3,2.58,-.15),(-1.4,1.65,-.18),(6,2.2,-.25)),
@@ -30,9 +57,9 @@ def cameras():
         ((7.2,1.26,1.1),(3,.54,.41),(-3.9,1.35,.91),(-8,.45,.5)),
         ((-6.1,1.88,.9),(-.7,2.1,-.65),(.2,1.8,1.12),(6.3,1.8,.05)),
         ((5.8,1.65,-.75),(1.6,2.4,.51),(-1,1.84,-.86),(-7.3,2,.19))]
-    for k, (p, q, r, s) in enumerate(paths):
-        split = "train" if k < 8 else "val"
-        for j, t in enumerate(np.linspace(0, 1, 8 if k < 8 else 4)):
+    for k, (p, q, r, s) in enumerate(paths + (WIDE if wide else [])):
+        split = "train" if k < 8 or 10 <= k < len(paths) + len(WIDE) - 3 else "val"
+        for j, t in enumerate(np.linspace(0, 1, 8 if split == "train" else 4)):
             eye = (1-t)*np.array(p) + t*np.array(r)
             target = (1-t)*np.array(q) + t*np.array(s)
             yield split, f"path{k}", f"{split}{k}_{j}", eye, target, 62
@@ -70,12 +97,7 @@ def pyramid_test(frame):
             [24.42+.45*t,1.468+1.9*t,37.814-.7*t],46)
 
 
-def plan(root, jungle=False):
-    root.mkdir(exist_ok=True, parents=True)
-    capture, movie = [f"{SIDE} {SIDE}\n"], [f"{SIDE} {SIDE}\n"]
-    def line(key, samples, p, q, fov):
-        return f"{key} {samples} " + " ".join(f"{v:.12g}" for v in [*p,*q,fov]) + "\n"
-
+def scene_meta(jungle=False):
     meta = dict(format="CyNDL-Game-1", scene="sponza-colorful-curtains-sun-v1", bounds=BOUNDS,
                 position="world", motion="prevUV-curUV", primaryEmission=False,
                 sun=[.0993807986,-.993807971,.0496903993,31.,28.21,23.87], sunRadius=.012,
@@ -84,14 +106,31 @@ def plan(root, jungle=False):
         meta.update(scene="jungle-pyramid-sun-v1",
                     bounds=[-4031.17651,-63.0398254,-1421.91577,3973.59009,103.477776,1626.37732],
                     sun=[-.300909013,-.859740019,-.412675232,5,4.55,3.85])
+    return meta
+
+
+def view(key, trajectory, split, eye, aim, fov, side=SIDE, spp=128):
+    direction = (aim-eye)/np.linalg.norm(aim-eye)
+    up = np.cross(np.cross(direction, [0,1,0]), direction)
+    up /= np.linalg.norm(up)
+    return dict(id=key, trajectory=trajectory, split=split, size=[side,side],
+                spp=spp, camera=[*eye,*direction,*up,fov], blocks=[key+".bin"])
+
+
+def plan(root, jungle=False, wide=False):
+    root.mkdir(exist_ok=True, parents=True)
+    capture, movie = [f"{SIDE} {SIDE}\n"], [f"{SIDE} {SIDE}\n"]
+    def line(key, samples, p, q, fov):
+        return f"{key} {samples} " + " ".join(f"{v:.12g}" for v in [*p,*q,fov]) + "\n"
+
+    meta = scene_meta(jungle)
+    if wide:
+        meta.update(scene="sponza-colorful-curtains-sun-wide-v1")
     test = pyramid_test if jungle else test_camera
-    for split, trajectory, key, eye, aim, fov in (pyramid_views() if jungle else cameras()):
-        direction = (aim-eye)/np.linalg.norm(aim-eye)
-        up = np.cross(np.cross(direction, [0,1,0]), direction)
-        up /= np.linalg.norm(up)
-        meta["views"].append(dict(id=key, trajectory=trajectory, split=split, size=[SIDE,SIDE],
-                                  spp=128, camera=[*eye,*direction,*up,fov], blocks=[key+".bin"]))
+    for split, trajectory, key, eye, aim, fov in (pyramid_views() if jungle else cameras(wide)):
+        meta["views"].append(view(key, trajectory, split, eye, aim, fov))
         capture.append(line(key, 128, eye, aim, fov))
+    views = len(capture)
     for f in range(1,121):
         key = f"{f:04}"
         movie.append(line(key, int(f in SAVED), *test(f)))
@@ -104,7 +143,7 @@ def plan(root, jungle=False):
     (root/"manifest.json").write_text(json.dumps(meta, indent=2))
     hd = root/"hd"
     hd.mkdir(exist_ok=True)
-    (hd/"capture.txt").write_text("640 640\n"+"".join(capture[73:78]))
+    (hd/"capture.txt").write_text("640 640\n"+"".join(capture[views:views+5]))
     (hd/"movie.txt").write_text("640 640\n"+"".join(movie[1:]))
     (hd/"perf.txt").write_text("640 640\n"+"".join(row.replace(" 1 "," 0 ",1) if row[5]=="1" else row
                                                 for row in movie[1:]))
@@ -195,9 +234,11 @@ if __name__ == "__main__":
     cli.add_argument("action", choices=["plan","prepare","evaluate"])
     cli.add_argument("root", type=Path)
     cli.add_argument("--jungle",action="store_true")
+    cli.add_argument("--wide",action="store_true",help="Sponza: also plan the arcades, galleries and high views")
     opt = cli.parse_args()
+    check(not (opt.jungle and opt.wide), "--wide is for Sponza")
     if opt.action=="plan":
-        plan(opt.root,opt.jungle)
+        plan(opt.root,opt.jungle,opt.wide)
     else:
         {"prepare":prepare,"evaluate":evaluate}[opt.action](opt.root)
 

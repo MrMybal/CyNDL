@@ -28,3 +28,7 @@ cmake --build build/vk --target cyndl_vk --parallel 2
 ## Record the quality path {#quality}
 
 Use `<cyndl/quality_vk.hpp>` and `VkQualitySession`. Call `beginFrame()` only when the previous submission is complete. Select samples with `recordSelect`, trace the selected surfaces in the host, then call `recordLighting` with the same frame. Setting `points = 0` freezes learning. For a guided model, [connect the optional guides](doc:guided#inputs).
+
+To measure the cost of each stage, call `setProfiling(true)`: `recordLighting` then wraps its passes in GPU timestamps, and `timings()` returns those of the previous frame in milliseconds, read by `beginFrame()`. The stages are `prepare`, `train`, `pack`, `infer`, `resolve`, `gather`, `filter`, `correct` and `residual`.
+
+To correct the image where the model has not learned yet, set `QualityFrame::correction` to the number of traced samples to use, taken from the start of `samples`. These are usually the training points of the frame. `recordLighting` compares them with the prediction and adds the difference to `hdr`, `reconstructed` and `screenOutput` where it exceeds the noise. `radiance` and training do not change. With `points = 0`, the correction also works on frozen weights. `correction` may exceed `points`: `recordSelect` accepts up to one point per pixel, training then takes its points all over these samples, one in `correction / points`, and `directDiffuse` holds one entry per sample.

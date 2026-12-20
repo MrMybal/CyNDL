@@ -80,6 +80,14 @@ struct QualityModel {
     static constexpr float hybridMlpRate = 0.f, hybridGridRate = .004f;
     static QualityModel loadHybrid(const std::filesystem::path&, const QualityConfig& expected,
                                    float mlpRate = hybridMlpRate, float gridRate = hybridGridRate);
+    // Start in a scene the snapshot was not trained on. Keeps its MLPs and
+    // starts the grids untrained over the bounds of `expected`, whatever those
+    // of the snapshot: the grids hold the scene, the MLPs only decode them.
+    // The optimizer settings of `expected` apply as given, as in a cold start.
+    // Leave the MLP rate on: a fixed decoder measured 1 to 3 dB lower. Train the
+    // snapshot with tools/decoder.py, since the MLPs of a per-scene snapshot
+    // have never read untrained grids.
+    static QualityModel loadDecoder(const std::filesystem::path&, const QualityConfig& expected);
     bool frozen() const { return frozen_; }
 
   private:

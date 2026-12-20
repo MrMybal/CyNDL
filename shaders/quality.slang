@@ -12,6 +12,7 @@ struct QualityParams {
     uint screen;
     float pixelSpread,radius;
     uint rawGradient;
+    uint step;
 };
 [[vk::push_constant]] ConstantBuffer<QualityParams> q;
 struct History {
@@ -49,6 +50,53 @@ float2 directionTrust(QualitySurface a,History h){
 }
 #if !defined(PASS_QualityGradient)
 [[vk::binding(0)]] StructuredBuffer<QualitySurface> surface;
+// Slang does not keep a structure read from a buffer in registers: each
+// function that receives `surface[i]` reads its fields from the buffer again,
+// and GPU time here follows the number of values read. Copy the fields once
+// into a local value, and read only what a neighbour tap compares.
+QualitySurface loadSurface(uint i){
+    QualitySurface s;
+    s.g.position=surface[i].g.position;
+    s.g.depth=surface[i].g.depth;
+    s.g.normal=surface[i].g.normal;
+    s.g.roughness=surface[i].g.roughness;
+    s.g.view=surface[i].g.view;
+    s.g.metallic=surface[i].g.metallic;
+    s.g.albedo=surface[i].g.albedo;
+    s.g.emissive=surface[i].g.emissive;
+    s.kd=surface[i].kd;
+    s.f0=surface[i].f0;
+    s.kt=surface[i].kt;
+    s.ior=surface[i].ior;
+    s.transmission=surface[i].transmission;
+    s.coat=surface[i].coat;
+    s.subsurface=surface[i].subsurface;
+    s.material=surface[i].material;
+    s.instance=surface[i].instance;
+    s.motionX=surface[i].motionX;
+    s.motionY=surface[i].motionY;
+    return s;
+}
+struct SurfaceKey {
+    float3 position,normal;
+    float depth,roughness,transmission;
+    uint material,instance;
+};
+SurfaceKey surfaceKey(uint i){
+    SurfaceKey k;
+    k.position=surface[i].g.position;
+    k.normal=surface[i].g.normal;
+    k.depth=surface[i].g.depth;
+    k.roughness=surface[i].g.roughness;
+    k.transmission=surface[i].transmission;
+    k.material=surface[i].material;
+    k.instance=surface[i].instance;
+    return k;
+}
+SurfaceKey surfaceKey(QualitySurface a){
+    SurfaceKey k={a.g.position,a.g.normal,a.g.depth,a.g.roughness,a.transmission,a.material,a.instance};
+    return k;
+}
 #endif
 uint lowWidth(){return (q.width+q.scale-1)/q.scale;}
 uint lowHeight(){return (q.height+q.scale-1)/q.scale;}
@@ -83,6 +131,10 @@ bool screenReceiver(QualitySurface a){
     return a.g.depth>0 && a.transmission<.01f && a.subsurface<.01f &&
            a.g.metallic<.99f && any(a.kd>.001f) && !any(a.g.emissive>0);
 }
+bool screenReceiver(uint i){
+    return surface[i].g.depth>0 && surface[i].transmission<.01f && surface[i].subsurface<.01f &&
+           surface[i].g.metallic<.99f && any(surface[i].kd>.001f) && !any(surface[i].g.emissive>0);
+}
 uint gatherWidth(){return (q.width+1u)/2u;}
 #endif
 #if defined(PASS_QualityResolve) || defined(PASS_QualityFilter)
@@ -103,6 +155,21 @@ struct Statistics {
 [[vk::binding(6)]] StructuredBuffer<History> past;
 #endif
 #if defined(PASS_QualitySelect) || defined(PASS_QualityResolve) || defined(PASS_QualityPrepare)
+History loadPast(uint i){
+    History h;
+    h.position=past[i].position;
+    h.depth=past[i].depth;
+    h.normal=past[i].normal;
+    h.material=past[i].material;
+    h.instance=past[i].instance;
+    h.materialParams=past[i].materialParams;
+    h.viewOrTransmission=past[i].viewOrTransmission;
+    h.error=past[i].error;
+    h.lighting.diffuse=past[i].lighting.diffuse;
+    h.lighting.specular=past[i].lighting.specular;
+    h.lighting.transmitted=past[i].lighting.transmitted;
+    return h;
+}
 bool reproject(uint i,QualitySurface a,out History h,out float3 diffuseHistory){
     h=(History)0;
     diffuseHistory=0;
@@ -113,7 +180,7 @@ bool reproject(uint i,QualitySurface a,out History h,out float3 diffuseHistory){
     float2 nearest=xy+.5f;
     if(any(nearest<0.f)||any(nearest>=float2(q.width,q.height)))return false;
     uint nearestId=uint(nearest.y)*q.width+uint(nearest.x);
-    h=past[nearestId];
+    h=loadPast(nearestId);
     // A visible neighbour cannot resurrect a hidden centre.
     if(!sameSurface(a,h))return false;
 #if defined(PASS_QualityResolve) || defined(PASS_QualityPrepare)
@@ -128,7 +195,7 @@ bool reproject(uint i,QualitySurface a,out History h,out float3 diffuseHistory){
             float area=w.x*w.y;
             if(area<=0.f)continue;
             uint id=uint(uv.y)*q.width+uint(uv.x);
-            History tap=past[id];
+            History tap=loadPast(id);
             if(!sameSurface(a,tap))continue;
 #if defined(PASS_QualityResolve)
             if(q.reuse!=0)diffuseHistory+=lastStats[id].diffuse*area;
@@ -183,7 +250,7 @@ void QualitySelect(uint i:SV_DispatchThreadID){
                 k=z*(n/q.count)+min(z,extra)+offset;
             }
             if(j==0)candidate=k;
-            QualitySurface a=surface[k];
+            QualitySurface a=loadSurface(k);
             if(a.g.depth<=0)continue;
             float score;
             if(role==6)score=float(a.transmission>.01f || (a.g.roughness<.08f && a.g.metallic<.4f));
@@ -234,12 +301,16 @@ void QualityPrepare(uint i:SV_DispatchThreadID){
     // indirect head is supervised exclusively by fresh path measurements.
     float3 indirect=rgb(-1.f);
     if(i<q.count){
-        QualitySample sample=samples[i];
-        QualitySurface a=surface[min(sample.pixel,q.width*q.height-1)];
+        // With more samples than points, q.step of them per point, each point
+        // takes one of its own, another at each frame.
+        uint source=i;
+        if(q.step>1)source=i*q.step+hashPixel(i^(q.frame*0x9e3779b9u))%q.step;
+        QualitySample sample=samples[source];
+        QualitySurface a=loadSurface(min(sample.pixel,q.width*q.height-1));
         packQuality(i,a);
         t=qLabels(a,sample.light,q.logged!=0);
         if(q.guided!=0 && a.g.depth>0)
-            indirect=qSeparateDiffuse(a,sample.light.diffuse,directDiffuse[i],q.logged!=0,t);
+            indirect=qSeparateDiffuse(a,sample.light.diffuse,directDiffuse[source],q.logged!=0,t);
         uint bucket;
         if(saveSlot(i,bucket)){
             uint dst=((q.cursor+bucket)&65535u)*24u;
@@ -294,17 +365,20 @@ void QualityGradient(uint i:SV_DispatchThreadID) {
 }
 #endif
 #if defined(PASS_QualityPack) || defined(PASS_QualityResolve)
-float2 weight(uint i,uint j,QualitySurface a,out uint k){
+float2 weight(uint i,uint j,SurfaceKey a,out uint k){
     float2 xy=(float2(i%q.width,i/q.width)-float(q.scale/2))/float(q.scale);
     int2 uv=int2(floor(xy))+int2(j&1,j>>1);
     float2 area=1.f-abs(xy-float2(uv));
     int2 p=clamp(uv,int2(0),int2(lowWidth(),lowHeight())-1);
     k=uint(p.y)*lowWidth()+uint(p.x);
-    QualitySurface b=surface[anchor(k)];
+    SurfaceKey b=surfaceKey(anchor(k));
     if(a.material!=b.material || a.instance!=b.instance ||
-       abs(a.transmission-b.transmission)>.05f || abs(a.g.roughness-b.g.roughness)>.2f ||
-       dot(a.g.normal,b.g.normal)<.85f || abs(a.g.depth-b.g.depth)>.06f*a.g.depth)return float2(0);
-    return bilateralWeights(a.g,b.g,area.x*area.y).xy;
+       abs(a.transmission-b.transmission)>.05f || abs(a.roughness-b.roughness)>.2f ||
+       dot(a.normal,b.normal)<.85f || abs(a.depth-b.depth)>.06f*a.depth)return float2(0);
+    GBuffer g=(GBuffer)0, h=(GBuffer)0;
+    g.depth=a.depth; g.normal=a.normal; g.roughness=a.roughness;
+    h.depth=b.depth; h.normal=b.normal; h.roughness=b.roughness;
+    return bilateralWeights(g,h,area.x*area.y).xy;
 }
 #endif
 #if defined(PASS_QualityResolve) || defined(PASS_QualityFilter)
@@ -338,11 +412,12 @@ float planeWeight(float3 displacement,float3 normal,float pixelSize){
 [numthreads(128,1,1)]
 void QualityPack(uint i:SV_DispatchThreadID){
     if(i>=q.width*q.height)return;
-    if(i<lowWidth()*lowHeight())packQuality(i,surface[anchor(i)]);
+    if(i<lowWidth()*lowHeight())packQuality(i,loadSurface(anchor(i)));
     if(q.scale==1)return;
-    QualitySurface a=surface[i];
     fallback[i]=0xffffffffu;
-    if(a.g.depth<=0 || anchor((i/q.width/q.scale)*lowWidth()+i%q.width/q.scale)==i)return;
+    if(anchor((i/q.width/q.scale)*lowWidth()+i%q.width/q.scale)==i)return;
+    SurfaceKey a=surfaceKey(i);
+    if(a.depth<=0)return;
     float sum=0;
     [unroll] for(uint j=0;j<4;++j){uint k;sum+=weight(i,j,a,k).y;}
     if(sum>1e-8f)return;
@@ -351,11 +426,12 @@ void QualityPack(uint i:SV_DispatchThreadID){
     uint slot;
     InterlockedAdd(count[0],1u,slot);
     fallback[i]=slot;
-    packQuality(slot,a);
+    packQuality(slot,loadSurface(i));
 }
 #elif defined(PASS_QualityResolve)
-[[vk::binding(2)]] StructuredBuffer<float> netA;
-[[vk::binding(3)]] StructuredBuffer<float> netB;
+// Network outputs, as one vector per lobe: 1, 2 or 3 lobes per prediction.
+[[vk::binding(2)]] StructuredBuffer<float3> netA;
+[[vk::binding(3)]] StructuredBuffer<float3> netB;
 [[vk::binding(4)]] StructuredBuffer<uint> fallback;
 [[vk::binding(5)]] RWStructuredBuffer<History> current;
 [[vk::binding(6)]] RWStructuredBuffer<Radiance> lobes;
@@ -363,19 +439,23 @@ void QualityPack(uint i:SV_DispatchThreadID){
 [[vk::binding(8)]] StructuredBuffer<IndirectGuide> guides;
 [[vk::binding(9)]] StructuredBuffer<ReflectionGuide> reflections;
 [[vk::binding(11)]] RWStructuredBuffer<Statistics> nextStats;
+[[vk::binding(12)]] RWStructuredBuffer<Pixel> reconstructed;
 ReflectionGuide reflectionAt(uint i,QualitySurface a){
     ReflectionGuide none=(ReflectionGuide)0;
     if(q.track==0 || a.g.depth<=0 || a.transmission>.01f || a.g.roughness>=.42f)return none;
     uint2 block=uint2(i%q.width,i/q.width)/2u;
     uint index=block.y*((q.width+1u)/2u)+block.x;
-    ReflectionGuide g=reflections[index];
+    ReflectionGuide g;
+    g.delta=reflections[index].delta;
+    g.hitDistance=reflections[index].hitDistance;
+    g.confidence=reflections[index].confidence;
     if(!all(isfinite(float4(g.delta,g.hitDistance,g.confidence))) || g.hitDistance<=0 || g.confidence<=0)return none;
     uint anchorPixel=2u*(block.y*q.width+block.x);
     if(i!=anchorPixel){
-        QualitySurface b=surface[anchorPixel];
-        if(b.g.depth<=0 || a.material!=b.material || a.instance!=b.instance ||
-           abs(a.g.roughness-b.g.roughness)>.035f || dot(a.g.normal,b.g.normal)<.998f ||
-           length(a.g.position-b.g.position)>5.f*a.g.depth/float(q.height))return none;
+        SurfaceKey b=surfaceKey(anchorPixel);
+        if(b.depth<=0 || a.material!=b.material || a.instance!=b.instance ||
+           abs(a.g.roughness-b.roughness)>.035f || dot(a.g.normal,b.normal)<.998f ||
+           length(a.g.position-b.position)>5.f*a.g.depth/float(q.height))return none;
     }
     return g;
 }
@@ -395,20 +475,19 @@ float virtualHistory(uint i,QualitySurface a,ReflectionGuide guide,out float3 li
         float2 uv=base+float2(j&1,j>>1);
         if(any(uv<0.f)||any(uv>=size))continue;
         uint id=uint(uv.y)*q.width+uint(uv.x);
-        History tap=past[id];
-        if(tap.depth<=0 || tap.material!=a.material || tap.instance!=a.instance ||
-           dot(a.g.normal,tap.normal)<.985f ||
-           abs(float(tap.materialParams&65535u)/65535.f-a.g.roughness)>.04f ||
-           (tap.materialParams>>16)>655u)continue;
-        Statistics stats=lastStats[id];
+        uint params=past[id].materialParams;
+        if(past[id].depth<=0 || past[id].material!=a.material || past[id].instance!=a.instance ||
+           dot(a.g.normal,past[id].normal)<.985f ||
+           abs(float(params&65535u)/65535.f-a.g.roughness)>.04f ||
+           (params>>16)>655u)continue;
         float2 w=1.f-abs(uv-xy);
-        float3 delta=tap.position-a.g.position;
+        float3 delta=past[id].position-a.g.position;
         if(length(delta)>(4.f+5.f*length(offset))*pixelSize)continue;
-        float weight=w.x*w.y*trackingWeight(guide.hitDistance,stats.hitDistance,a.g.roughness);
+        float weight=w.x*w.y*trackingWeight(guide.hitDistance,lastStats[id].hitDistance,a.g.roughness);
         weight*=planeWeight(delta,a.g.normal,pixelSize+.04f*length(delta));
         coverage+=weight;
-        light+=tap.lighting.specular*weight;
-        moments+=float2(unpackPair(stats.means).y,unpackPair(stats.variance).y)*weight;
+        light+=past[id].lighting.specular*weight;
+        moments+=float2(unpackPair(lastStats[id].means).y,unpackPair(lastStats[id].variance).y)*weight;
     }
     if(coverage<.45f)return 0.f;
     light/=coverage;
@@ -418,28 +497,30 @@ float virtualHistory(uint i,QualitySurface a,ReflectionGuide guide,out float3 li
 Radiance readLobes(uint k,out float3 indirect){
     Radiance r;
     indirect=rgb(0.f);
-    [unroll] for(uint d=0;d<3;++d){
-        r.diffuse[d]=netA[k*(q.separate!=0?(q.guided!=0?6:3):9)+d];
-        if(q.guided!=0)indirect[d]=netA[k*6+3+d];
-        if(q.separate!=0){r.specular[d]=netB[k*6+d];r.transmitted[d]=netB[k*6+3+d];}
-        else{r.specular[d]=netA[k*9+3+d];r.transmitted[d]=netA[k*9+6+d];}
-    }
+    r.diffuse=netA[k*(q.separate!=0?(q.guided!=0?2:1):3)];
+    if(q.guided!=0)indirect=netA[k*2+1];
+    if(q.separate!=0){r.specular=netB[k*2];r.transmitted=netB[k*2+1];}
+    else{r.specular=netA[k*3+1];r.transmitted=netA[k*3+2];}
     if(q.guided!=0)indirect=qDecode(indirect,q.logged!=0);
     return qDecodeLobes(r,q.logged!=0);
 }
 [numthreads(128,1,1)]
 void QualityResolve(uint i:SV_DispatchThreadID){
     if(i>=q.width*q.height)return;
-    QualitySurface a=surface[i];
+    QualitySurface a=loadSurface(i);
+    SurfaceKey key=surfaceKey(a);
     Radiance r=(Radiance)0;
     float3 indirect=rgb(0.f);
     if(a.g.depth>0){
+        // The pixel's own prediction, if QualityPack found no usable anchor.
+        uint own=0xffffffffu;
+        if(q.scale!=1)own=fallback[i];
         if(q.scale==1)r=readLobes(i,indirect);
-        else if(fallback[i]!=0xffffffffu)r=readLobes(fallback[i],indirect);
+        else if(own!=0xffffffffu)r=readLobes(own,indirect);
         else{
             float2 sums=0;
             [unroll] for(uint j=0;j<4;++j){
-                uint k;float2 w=weight(i,j,a,k);
+                uint k;float2 w=weight(i,j,key,k);
                 float3 gi;
                 Radiance t=readLobes(k,gi);
                 indirect+=gi*w.x;
@@ -453,10 +534,14 @@ void QualityResolve(uint i:SV_DispatchThreadID){
     Statistics stats=(Statistics)0;
     stats.hitDistance=track.hitDistance;
     float2 measured=0;
-    if(q.reconstruct!=0 && a.g.depth>0){
-        IndirectGuide gi=(IndirectGuide)0;
-        if(q.hasGuide!=0)gi=guides[i];
+    // One probe read, for both the statistics and the displayed diffuse.
+    IndirectGuide gi=(IndirectGuide)0;
+    if(q.hasGuide!=0 && a.g.depth>0){
+        gi.incident=guides[i].incident;
+        gi.confidence=guides[i].confidence;
         if(!all(isfinite(float4(gi.incident,gi.confidence))))gi=(IndirectGuide)0;
+    }
+    if(q.reconstruct!=0 && a.g.depth>0){
         QualitySurface white=a;
         white.kd=rgb(1.f);
         stats.diffuse=qGuidedDiffuse(white,r.diffuse,indirect,gi);
@@ -488,8 +573,8 @@ void QualityResolve(uint i:SV_DispatchThreadID){
             through*=confidence*trust.y*exp2(-speed*a.transmission);
             if(q.reuse!=0){
                 float2 oldPixel=float2(i%q.width,i/q.width)+.5f+float2(a.motionX*q.width,a.motionY*q.height);
-                Statistics last=lastStats[uint(oldPixel.y)*q.width+uint(oldPixel.x)];
-                float2 mean=unpackPair(last.means), variance=unpackPair(last.variance);
+                uint oldId=uint(oldPixel.y)*q.width+uint(oldPixel.x);
+                float2 mean=unpackPair(lastStats[oldId].means), variance=unpackPair(lastStats[oldId].variance);
                 float3 reflected;
                 float2 moments;
                 float match=virtualHistory(i,a,track,reflected,moments);
@@ -526,15 +611,19 @@ void QualityResolve(uint i:SV_DispatchThreadID){
     current[i]=h;
     if(q.reconstruct!=0)nextStats[i]=stats;
     Radiance l=qModulate(a,r);
-    if(q.guided!=0 && a.g.depth>0){
-        IndirectGuide guide=(IndirectGuide)0;
-        if(q.hasGuide!=0)guide=guides[i];
-        if(!all(isfinite(guide.incident))||!isfinite(guide.confidence))guide=(IndirectGuide)0;
-        l.diffuse=qGuidedDiffuse(a,r.diffuse,indirect,guide);
-    }
+    if(q.guided!=0 && a.g.depth>0)l.diffuse=qGuidedDiffuse(a,r.diffuse,indirect,gi);
     lobes[i]=l;
     Pixel p={a.g.emissive+qSum(l),0.f};
     hdr[i]=p;
+    if(q.reconstruct!=0){
+        // The unfiltered pixel. QualityFilter rewrites it only where the
+        // variance calls for spatial filtering, and skips every other read.
+        float3 color=a.g.emissive;
+        if(a.g.depth>0)color+=a.kd*stats.diffuse+qDivisor(qFresnel(a))*r.specular+l.transmitted;
+        if(!all(isfinite(color)))color=a.g.emissive;
+        Pixel direct={color,0.f};
+        reconstructed[i]=direct;
+    }
 }
 #elif defined(PASS_QualityGather)
 [[vk::binding(1)]] StructuredBuffer<Radiance> sources;
@@ -564,9 +653,8 @@ ScreenLight gatherLighting(int2 pixel,QualitySurface a){
             int2 uv=pixel+axis*stride;
             if(any(uv<0) || any(uv>=int2(q.width,q.height)))break;
             uint j=uint(uv.y)*q.width+uint(uv.x);
-            QualitySurface b=surface[j];
-            if(b.g.depth<=0 || b.transmission>.05f || any(b.g.emissive>0))continue;
-            float3 delta=b.g.position-a.g.position;
+            if(surface[j].g.depth<=0 || surface[j].transmission>.05f || any(surface[j].g.emissive>0))continue;
+            float3 delta=surface[j].g.position-a.g.position;
             float r2=dot(delta,delta);
             if(r2>=q.radius*q.radius || r2<=1e-12f)continue;
             float distance=sqrt(r2);
@@ -595,7 +683,7 @@ ScreenLight gatherLighting(int2 pixel,QualitySurface a){
             result.occlusion+=w;
             if((q.screen&2u)!=0u){
                 // Outgoing diffuse only. No emission, glossy or feedback.
-                float facing=smoothstep(.01f,.3f,dot(b.g.normal,-dir));
+                float facing=smoothstep(.01f,.3f,dot(surface[j].g.normal,-dir));
                 float3 incoming=sources[j].diffuse;
                 if(facing<=0 || !all(isfinite(incoming)))continue;
                 incoming=max(incoming,0.f);
@@ -616,7 +704,7 @@ void QualityGather(uint i:SV_DispatchThreadID){
     uint width=gatherWidth();
     if(i>=width*((q.height+1u)/2u))return;
     uint2 pix=uint2(i%width,i/width)*2u;
-    gathered[i]=gatherLighting(int2(pix),surface[pix.y*q.width+pix.x]);
+    gathered[i]=gatherLighting(int2(pix),loadSurface(pix.y*q.width+pix.x));
 }
 #elif defined(PASS_QualityFilter)
 [[vk::binding(1)]] StructuredBuffer<History> history;
@@ -640,12 +728,12 @@ ScreenLight upsampleScreen(uint i,QualitySurface a){
         if(w<=0 || any(uv>=uint2(q.width,q.height)))continue;
         uint id=uv.y*q.width+uv.x;
         if(id!=i){
-            QualitySurface b=surface[id];
-            if(a.material!=b.material || a.instance!=b.instance || !screenReceiver(b))continue;
+            SurfaceKey b=surfaceKey(id);
+            if(a.material!=b.material || a.instance!=b.instance || !screenReceiver(id))continue;
             float pixelSize=max(1e-6f,a.g.depth*q.pixelSpread);
-            if(abs(a.g.depth-b.g.depth)>8.f*pixelSize)continue;
-            w*=saturate(1.f-20.f*(1.f-dot(a.g.normal,b.g.normal)));
-            w*=planeWeight(a.g.position-b.g.position,a.g.normal,pixelSize);
+            if(abs(a.g.depth-b.depth)>8.f*pixelSize)continue;
+            w*=saturate(1.f-20.f*(1.f-dot(a.g.normal,b.normal)));
+            w*=planeWeight(a.g.position-b.position,a.g.normal,pixelSize);
         }
         ScreenLight tap=screenData[cell.y*gatherWidth()+cell.x];
         light.bounce+=tap.bounce*w;
@@ -677,7 +765,18 @@ float3 applyScreen(uint i,QualitySurface a,float3 diffuse,float3 base){
 [numthreads(128,1,1)]
 void QualityFilter(uint i:SV_DispatchThreadID){
     if(i>=q.width*q.height)return;
-    QualitySurface a=surface[i];
+    Statistics stats=(Statistics)0;
+    float2 variance=0, strength=0;
+    if(q.reconstruct!=0){
+        stats.diffuse=statsIn[i].diffuse;
+        stats.hitDistance=statsIn[i].hitDistance;
+        stats.variance=statsIn[i].variance;
+        variance=unpackPair(stats.variance);
+        strength=spatialStrength(variance);
+        // QualityResolve already wrote this pixel. The background has no variance.
+        if(q.screen==0 && !any(strength>.01f))return;
+    }
+    QualitySurface a=loadSurface(i);
     if(q.reconstruct==0){
         Radiance r=resolved[i];
         float3 color=a.g.emissive+qSum(r);
@@ -685,10 +784,7 @@ void QualityFilter(uint i:SV_DispatchThreadID){
         screenOutput[i]=result;
         return;
     }
-    Statistics stats=statsIn[i];
     float3 d=stats.diffuse, s=history[i].lighting.specular;
-    float2 variance=unpackPair(stats.variance);
-    float2 strength=spatialStrength(variance);
     if(a.g.depth>0 && any(strength>.01f)){
         float2 center=float2(logLuma(d),logLuma(s));
         float2 invWidth=1.f/(.016f+min(.24f,2.5f*sqrt(variance)));
@@ -701,18 +797,19 @@ void QualityFilter(uint i:SV_DispatchThreadID){
             int2 uv=pix+offset;
             if(j==4 || any(uv<0) || any(uv>=int2(q.width,q.height)))continue;
             uint id=uint(uv.y)*q.width+uint(uv.x);
-            History b=history[id];
-            if(b.depth<=0 || b.instance!=a.instance || b.material!=a.material)continue;
-            float normal=saturate(dot(a.g.normal,b.normal));
-            float geo=planeWeight(b.position-a.g.position,a.g.normal,pixelSize);
-            if(normal<.97f || geo<=0 || abs(b.depth-a.g.depth)>6.f*pixelSize)continue;
-            Statistics neighbor=statsIn[id];
-            float3 sd=neighbor.diffuse, ss=b.lighting.specular;
+            // Field by field: 16 of the 27 values of History and Statistics.
+            float depth=history[id].depth;
+            if(depth<=0 || history[id].instance!=a.instance || history[id].material!=a.material)continue;
+            float normal=saturate(dot(a.g.normal,history[id].normal));
+            float geo=planeWeight(history[id].position-a.g.position,a.g.normal,pixelSize);
+            if(normal<.97f || geo<=0 || abs(depth-a.g.depth)>6.f*pixelSize)continue;
+            float3 sd=statsIn[id].diffuse, ss=history[id].lighting.specular;
+            float hit=statsIn[id].hitDistance;
             float2 diff=abs(center-float2(logLuma(sd),logLuma(ss)));
             float2 w=exp2(-diff*diff*invWidth*invWidth)*geo*(j%2==0?.5f:1.f);
             w*=saturate(1.f-float2(32.f,160.f)*(1.f-normal));
-            if(stats.hitDistance>0 || neighbor.hitDistance>0)
-                w.y*=trackingWeight(stats.hitDistance,neighbor.hitDistance,a.g.roughness);
+            if(stats.hitDistance>0 || hit>0)
+                w.y*=trackingWeight(stats.hitDistance,hit,a.g.roughness);
             diffuse+=sd*w.x;
             spec+=ss*w.y;
             total+=w;
@@ -741,5 +838,375 @@ void QualityResidual(uint i:SV_DispatchThreadID){
     if(s.pixel>=q.width*q.height)return;
     float3 e=log2(1.f+positive(qSum(s.light)))-log2(1.f+positive(qSum(predicted[s.pixel])));
     updated[s.pixel].error=length(e);
+}
+#endif
+#if defined(PASS_QualityMark) || defined(PASS_QualityCollect) || defined(PASS_QualitySmooth) || defined(PASS_QualityGate) || defined(PASS_QualityCorrect)
+// Correction of the displayed lighting by the traced samples of the frame.
+// The samples are averaged over time in square cells of pixels, in two
+// independent halves, and compared there with the prediction. The fewer the
+// samples, the larger the cells. Lobes are demodulated as the training targets.
+// q.step holds the dilation of a filter pass in its low 16 bits and the side
+// of a cell in the next 8.
+uint cellSide(){return max(1u,(q.step>>16)&255u);}
+// Share of the earlier samples kept each frame, margin of the comparison of
+// the two halves, and relative correction beyond which the detail is dropped.
+static const float kKeep=31.f/32.f, kMargin=1.f, kDetail=1.f;
+struct CellKey {
+    float3 position;
+    float depth;
+    float3 normal;
+    uint material;
+};
+struct CellMeans {
+    Radiance a;
+    float na;
+    Radiance b;
+    float nb;
+};
+struct CellWork {
+    Radiance a;
+    float wa;
+    Radiance b;
+    float wb;
+    Radiance low;
+};
+// CellWork as the filter passes store it: they are bound by what they read,
+// nine neighbours a pass, so the lobes are kept as half floats.
+struct CellPacked {
+    uint halves[14];
+    float wa,wb;
+};
+struct CellStat {
+    float3 signal;
+    float weight;
+    float3 noise;
+};
+struct CellResult {
+    Radiance correction,low;
+    float3 strength;
+};
+uint cellsX(){return (q.width+cellSide()-1)/cellSide();}
+uint cellsY(){return (q.height+cellSide()-1)/cellSide();}
+uint cellAnchor(uint k){
+    uint c=cellSide();
+    return min(q.height-1,k/cellsX()*c+c/2)*q.width+min(q.width-1,k%cellsX()*c+c/2);
+}
+// The weight of `b` seen from `a`: a close orientation, near the plane of `a`.
+// The difference to the prediction varies less across an edge than the light
+// does, so these stops are loose. Another material may have none of a lobe:
+// its zeros are not a measure.
+float cellWeight(CellKey a,CellKey b){
+    if(b.depth<=0 || a.material!=b.material)return 0.f;
+    float n=saturate(dot(a.normal,b.normal));
+    n*=n;n*=n;n*=n;
+    return n*exp(-abs(dot(b.position-a.position,a.normal))/(.05f*a.depth+1e-4f));
+}
+Radiance scaled(Radiance r,float s){
+    Radiance o={r.diffuse*s,r.specular*s,r.transmitted*s};
+    return o;
+}
+Radiance added(Radiance a,Radiance b,float s){
+    Radiance o={a.diffuse+b.diffuse*s,a.specular+b.specular*s,a.transmitted+b.transmitted*s};
+    return o;
+}
+float3 lobeDot(Radiance a,Radiance b){
+    return float3(dot(a.diffuse,b.diffuse),dot(a.specular,b.specular),dot(a.transmitted,b.transmitted));
+}
+bool finite(Radiance r){
+    return all(isfinite(r.diffuse)) && all(isfinite(r.specular)) && all(isfinite(r.transmitted));
+}
+Radiance demodulated(QualitySurface s,Radiance light){
+    Radiance r={light.diffuse/qDivisor(s.kd),light.specular/qDivisor(qFresnel(s)),light.transmitted/qDivisor(s.kt)};
+    return r;
+}
+void putHalves(inout uint h[14],uint at,float3 v){
+    // The largest finite half float.
+    uint3 u=f32tof16(clamp(v,-65504.f,65504.f));
+    [unroll] for(uint c=0;c<3;++c){
+        uint j=at+c;
+        h[j>>1]|=(u[c]&0xffffu)<<((j&1u)*16u);
+    }
+}
+float3 takeHalves(uint h[14],uint at){
+    float3 v;
+    [unroll] for(uint c=0;c<3;++c){
+        uint j=at+c;
+        v[c]=f16tof32((h[j>>1]>>((j&1u)*16u))&0xffffu);
+    }
+    return v;
+}
+CellPacked packed(CellWork w){
+    CellPacked p=(CellPacked)0;
+    putHalves(p.halves,0,w.a.diffuse);putHalves(p.halves,3,w.a.specular);putHalves(p.halves,6,w.a.transmitted);
+    putHalves(p.halves,9,w.b.diffuse);putHalves(p.halves,12,w.b.specular);putHalves(p.halves,15,w.b.transmitted);
+    putHalves(p.halves,18,w.low.diffuse);putHalves(p.halves,21,w.low.specular);putHalves(p.halves,24,w.low.transmitted);
+    p.wa=w.wa;
+    p.wb=w.wb;
+    return p;
+}
+CellWork unpacked(CellPacked p){
+    CellWork w;
+    w.a.diffuse=takeHalves(p.halves,0);w.a.specular=takeHalves(p.halves,3);w.a.transmitted=takeHalves(p.halves,6);
+    w.b.diffuse=takeHalves(p.halves,9);w.b.specular=takeHalves(p.halves,12);w.b.transmitted=takeHalves(p.halves,15);
+    w.low.diffuse=takeHalves(p.halves,18);w.low.specular=takeHalves(p.halves,21);w.low.transmitted=takeHalves(p.halves,24);
+    w.wa=p.wa;
+    w.wb=p.wb;
+    return w;
+}
+// Only what the demodulation of the lobes reads.
+QualitySurface lobeSurface(uint i){
+    QualitySurface s=(QualitySurface)0;
+    s.g.depth=surface[i].g.depth;
+    s.g.normal=surface[i].g.normal;
+    s.g.view=surface[i].g.view;
+    s.kd=surface[i].kd;
+    s.f0=surface[i].f0;
+    s.kt=surface[i].kt;
+    return s;
+}
+#endif
+#if defined(PASS_QualityMark)
+// Each traced pixel points to its sample, for the cell that holds it.
+[[vk::binding(1)]] StructuredBuffer<QualitySample> samples;
+[[vk::binding(2)]] RWStructuredBuffer<uint> tags;
+[numthreads(128,1,1)]
+void QualityMark(uint i:SV_DispatchThreadID){
+    if(i>=q.count)return;
+    uint pixel=samples[i].pixel;
+    if(pixel<q.width*q.height)tags[pixel]=i+1;
+}
+#elif defined(PASS_QualityCollect)
+[[vk::binding(1)]] StructuredBuffer<History> former;
+[[vk::binding(2)]] StructuredBuffer<uint> tags;
+[[vk::binding(3)]] StructuredBuffer<QualitySample> samples;
+[[vk::binding(4)]] StructuredBuffer<Radiance> predicted;
+[[vk::binding(5)]] StructuredBuffer<CellMeans> lastMeans;
+[[vk::binding(6)]] RWStructuredBuffer<CellMeans> means;
+[[vk::binding(7)]] RWStructuredBuffer<CellKey> keys;
+[[vk::binding(8)]] RWStructuredBuffer<CellPacked> work;
+void include(inout Radiance mean,inout float n,Radiance x){
+    n+=1.f;
+    mean=added(mean,added(x,mean,-1.f),1.f/n);
+}
+[numthreads(128,1,1)]
+void QualityCollect(uint k:SV_DispatchThreadID){
+    uint cx=cellsX(),cy=cellsY(),side=cellSide();
+    if(k>=cx*cy)return;
+    uint centre=cellAnchor(k);
+    CellKey key={surface[centre].g.position,surface[centre].g.depth,surface[centre].g.normal,surface[centre].material};
+    keys[k]=key;
+    CellMeans m=(CellMeans)0;
+    CellWork w=(CellWork)0;
+    if(key.depth<=0){means[k]=m;work[k]=packed(w);return;}
+    float2 motion=float2(surface[centre].motionX*q.width,surface[centre].motionY*q.height);
+    if(q.history!=0 && all(isfinite(motion))){
+        // The means follow the surface. A cell of another surface gives nothing.
+        float2 xy=(float2(centre%q.width,centre/q.width)+motion-float(side/2))/float(side);
+        float2 base=floor(xy);
+        [unroll] for(uint j=0;j<4;++j){
+            float2 uv=base+float2(j&1,j>>1);
+            if(any(uv<0.f)||any(uv>=float2(cx,cy)))continue;
+            float2 f=1.f-abs(uv-xy);
+            uint id=uint(uv.y)*cx+uint(uv.x), pixel=cellAnchor(id);
+            CellKey old={former[pixel].position,former[pixel].depth,former[pixel].normal,former[pixel].material};
+            float area=f.x*f.y*cellWeight(key,old);
+            if(area<=0.f)continue;
+            float na=area*lastMeans[id].na, nb=area*lastMeans[id].nb;
+            if(na>0.f){m.a=added(m.a,lastMeans[id].a,na);m.na+=na;}
+            if(nb>0.f){m.b=added(m.b,lastMeans[id].b,nb);m.nb+=nb;}
+        }
+        if(m.na>0.f)m.a=scaled(m.a,1.f/m.na);
+        if(m.nb>0.f)m.b=scaled(m.b,1.f/m.nb);
+        if(!finite(m.a) || !finite(m.b))m=(CellMeans)0;
+        m.na*=kKeep;
+        m.nb*=kKeep;
+    }
+    // The prediction at the anchor stands for the cell. A sample traced at
+    // another pixel is moved there with the difference the prediction itself
+    // makes between the two, so that the detail inside a cell is not read as
+    // an error. The pixels of the two halves alternate as on a checkerboard.
+    Radiance cache=demodulated(lobeSurface(centre),predicted[centre]);
+    bool usable=finite(cache);
+    uint x0=k%cx*side, y0=k/cx*side;
+    for(uint y=y0;usable && y<min(q.height,y0+side);++y)
+        for(uint x=x0;x<min(q.width,x0+side);++x){
+            uint pixel=y*q.width+x, tag=tags[pixel];
+            if(tag==0)continue;
+            CellKey other={surface[pixel].g.position,surface[pixel].g.depth,surface[pixel].g.normal,surface[pixel].material};
+            if(cellWeight(key,other)<.25f)continue;
+            QualitySurface s=lobeSurface(pixel);
+            Radiance light=samples[tag-1].light;
+            Radiance value=added(added(qTarget(s,light,false),demodulated(s,predicted[pixel]),-1.f),cache,1.f);
+            if(!finite(value))continue;
+            if(((x+y)&1u)!=0)include(m.a,m.na,value);
+            else include(m.b,m.nb,value);
+        }
+    means[k]=m;
+    if(!usable){work[k]=packed(w);return;}
+    if(m.na>0.f){w.a=added(m.a,cache,-1.f);w.wa=m.na;}
+    if(m.nb>0.f){w.b=added(m.b,cache,-1.f);w.wb=m.nb;}
+    w.low=cache;
+    work[k]=packed(w);
+}
+#elif defined(PASS_QualitySmooth)
+[[vk::binding(1)]] StructuredBuffer<CellKey> keys;
+[[vk::binding(2)]] StructuredBuffer<CellPacked> source;
+[[vk::binding(3)]] RWStructuredBuffer<CellPacked> target;
+[numthreads(128,1,1)]
+void QualitySmooth(uint k:SV_DispatchThreadID){
+    int2 size=int2(cellsX(),cellsY());
+    if(k>=uint(size.x*size.y))return;
+    CellKey key=keys[k];
+    if(key.depth<=0){target[k]=source[k];return;}
+    CellWork o=unpacked(source[k]);
+    int2 at=int2(k%size.x,k/size.x);
+    CellWork sum=(CellWork)0;
+    float norm=0.f,wl=0.f;
+    [unroll] for(int j=0;j<9;++j){
+        int2 d=int2(j%3,j/3)-1;
+        int2 uv=at+d*int(q.step&0xffffu);
+        if(any(uv<0)||any(uv>=size))continue;
+        float kernel=float((2-abs(d.x))*(2-abs(d.y)))/16.f;
+        norm+=kernel;
+        uint id=uint(uv.y*size.x+uv.x);
+        float e=kernel*cellWeight(key,keys[id]);
+        if(e<=0.f)continue;
+        CellWork tap=unpacked(source[id]);
+        float wa=e*tap.wa, wb=e*tap.wb;
+        if(wa>0.f){sum.a=added(sum.a,tap.a,wa);sum.wa+=wa;}
+        if(wb>0.f){sum.b=added(sum.b,tap.b,wb);sum.wb+=wb;}
+        sum.low=added(sum.low,tap.low,e);
+        wl+=e;
+    }
+    if(sum.wa>0.f){o.a=scaled(sum.a,1.f/sum.wa);o.wa=sum.wa/norm;}
+    if(sum.wb>0.f){o.b=scaled(sum.b,1.f/sum.wb);o.wb=sum.wb/norm;}
+    if(wl>0.f)o.low=scaled(sum.low,1.f/wl);
+    target[k]=packed(o);
+}
+#elif defined(PASS_QualityGate)
+[[vk::binding(1)]] StructuredBuffer<CellKey> keys;
+[[vk::binding(2)]] StructuredBuffer<CellPacked> work;
+[[vk::binding(3)]] StructuredBuffer<CellStat> source;
+[[vk::binding(4)]] RWStructuredBuffer<CellStat> target;
+[[vk::binding(5)]] RWStructuredBuffer<CellResult> result;
+// Whether the two halves agree is decided per region, not per cell: with a few
+// samples a product of two halves is itself noise, and only many of them tell.
+// These passes average the products far beyond the filter, across surfaces.
+// q.step also has bit 30 for the first pass, which reads the two halves, and
+// bit 31 for the last, which writes the result.
+[numthreads(128,1,1)]
+void QualityGate(uint k:SV_DispatchThreadID){
+    int2 size=int2(cellsX(),cellsY());
+    if(k>=uint(size.x*size.y))return;
+    CellKey key=keys[k];
+    int2 at=int2(k%size.x,k/size.x);
+    bool first=(q.step&0x40000000u)!=0, last=(q.step&0x80000000u)!=0;
+    int step=int(q.step&0xffffu);
+    CellStat sum=(CellStat)0;
+    float norm=0.f;
+    [unroll] for(int j=0;j<9;++j){
+        int2 d=int2(j%3,j/3)-1;
+        int2 uv=at+d*step;
+        if(any(uv<0)||any(uv>=size))continue;
+        float e=float((2-abs(d.x))*(2-abs(d.y)))/16.f;
+        norm+=e;
+        uint id=uint(uv.y*size.x+uv.x);
+        if(first){
+            if(work[id].wa<=0.f || work[id].wb<=0.f)continue;
+            CellWork tap=unpacked(work[id]);
+            Radiance a=tap.a, b=tap.b, delta=added(a,b,-1.f);
+            sum.signal+=e*lobeDot(a,b);
+            sum.noise+=e*.25f*lobeDot(delta,delta);
+            sum.weight+=e;
+        }else{
+            e*=source[id].weight;
+            if(e<=0.f)continue;
+            sum.signal+=e*source[id].signal;
+            sum.noise+=e*source[id].noise;
+            sum.weight+=e;
+        }
+    }
+    if(sum.weight>0.f){
+        sum.signal/=sum.weight;
+        sum.noise/=sum.weight;
+        sum.weight/=norm;
+    }
+    if(!all(isfinite(sum.signal)) || !all(isfinite(sum.noise)))sum=(CellStat)0;
+    target[k]=sum;
+    if(!last)return;
+    CellResult r=(CellResult)0;
+    CellWork w=unpacked(work[k]);
+    r.low=w.low;
+    if(key.depth>0 && w.wa>0.f && w.wb>0.f && sum.weight>0.f){
+        r.correction=scaled(added(scaled(w.a,w.wa),w.b,w.wb),1.f/(w.wa+w.wb));
+        // Two halves that agree carry a real difference, two that do not carry
+        // noise. The margin keeps a prediction that is right untouched.
+        r.strength=max(sum.signal-kMargin*sum.noise,0.f)/(max(sum.signal,0.f)+sum.noise+1e-12f);
+        if(!finite(r.correction) || !all(isfinite(r.strength))){r.correction=(Radiance)0;r.strength=0.f;}
+    }
+    result[k]=r;
+}
+#elif defined(PASS_QualityCorrect)
+[[vk::binding(1)]] StructuredBuffer<CellKey> keys;
+[[vk::binding(2)]] StructuredBuffer<CellResult> result;
+[[vk::binding(3)]] StructuredBuffer<Radiance> predicted;
+[[vk::binding(4)]] RWStructuredBuffer<Pixel> hdr;
+[[vk::binding(5)]] RWStructuredBuffer<Pixel> reconstructed;
+[[vk::binding(6)]] RWStructuredBuffer<Pixel> screen;
+float3 lobeAbs(Radiance a){
+    return float3(dot(abs(a.diffuse),1.f),dot(abs(a.specular),1.f),dot(abs(a.transmitted),1.f));
+}
+[numthreads(128,1,1)]
+void QualityCorrect(uint i:SV_DispatchThreadID){
+    if(i>=q.width*q.height)return;
+    int2 size=int2(cellsX(),cellsY());
+    float2 xy=(float2(i%q.width,i/q.width)-float(cellSide()/2))/float(cellSide());
+    int2 base=int2(floor(xy));
+    uint ids[4];
+    float3 strengths[4];
+    bool wanted=false;
+    [unroll] for(uint c=0;c<4;++c){
+        int2 p=clamp(base+int2(c&1,c>>1),int2(0),size-1);
+        ids[c]=uint(p.y*size.x+p.x);
+        strengths[c]=result[ids[c]].strength;
+        wanted=wanted || any(strengths[c]>0.f);
+    }
+    // Most of a learned image has nothing to correct: stop before any wide read.
+    if(!wanted)return;
+    CellKey key={surface[i].g.position,surface[i].g.depth,surface[i].g.normal,surface[i].material};
+    if(key.depth<=0)return;
+    float e[4];
+    float3 strength=0.f;
+    float weight=0.f;
+    [unroll] for(uint j=0;j<4;++j){
+        float2 f=1.f-abs(xy-float2(base+int2(j&1,j>>1)));
+        e[j]=f.x*f.y*cellWeight(key,keys[ids[j]]);
+        if(e[j]<=0.f)continue;
+        strength+=e[j]*strengths[j];
+        weight+=e[j];
+    }
+    if(weight<=1e-6f || !any(strength>0.f))return;
+    strength/=weight;
+    Radiance correction=(Radiance)0, low=(Radiance)0;
+    [unroll] for(uint t=0;t<4;++t){
+        if(e[t]<=0.f)continue;
+        correction=added(correction,result[ids[t]].correction,e[t]/weight);
+        low=added(low,result[ids[t]].low,e[t]/weight);
+    }
+    QualitySurface a=lobeSurface(i);
+    Radiance cache=demodulated(a,predicted[i]);
+    // Where the correction is large against the light, the detail of the
+    // prediction is as wrong as its level: fall back on the filtered one.
+    float3 relative=strength*lobeAbs(correction)/(max(lobeAbs(added(low,correction,1.f)),lobeAbs(low))+1e-3f);
+    float3 keep=saturate(1.f-relative/kDetail);
+    Radiance fixed={max(cache.diffuse+strength.x*correction.diffuse-(1.f-keep.x)*(cache.diffuse-low.diffuse),0.f),
+                    max(cache.specular+strength.y*correction.specular-(1.f-keep.y)*(cache.specular-low.specular),0.f),
+                    max(cache.transmitted+strength.z*correction.transmitted-(1.f-keep.z)*(cache.transmitted-low.transmitted),0.f)};
+    float3 delta=qDivisor(a.kd)*(fixed.diffuse-cache.diffuse)+qDivisor(qFresnel(a))*(fixed.specular-cache.specular)+
+                 qDivisor(a.kt)*(fixed.transmitted-cache.transmitted);
+    if(!all(isfinite(delta)))return;
+    hdr[i].litHDR=max(hdr[i].litHDR+delta,0.f);
+    if(q.reconstruct!=0)reconstructed[i].litHDR=max(reconstructed[i].litHDR+delta,0.f);
+    if(q.screen!=0)screen[i].litHDR=max(screen[i].litHDR+delta,0.f);
 }
 #endif

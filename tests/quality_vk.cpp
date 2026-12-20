@@ -89,6 +89,70 @@ void quality(Headless& device, bool split, bool guided = false) {
     std::cout << "heads=" << cfg.count() << " full HDR RMSE=" << error << std::endl;
     ensure(error < .01, "CPU Vulkan parity");
     ensure(rmse(full, render(), false) < 1e-6, "Frozen weights");
+    {
+        // Traced samples that agree with the prediction change nothing. A scene
+        // three times brighter than predicted is followed, with frozen weights.
+        const auto lobes = read<Radiance>(r);
+        Vector<QualitySample> exact(n), bright(n);
+        for (uint i = 0; i < n; ++i) {
+            exact[i] = {i, lobes[i]};
+            bright[i] = {i, {lobes[i].diffuse * 3.f, lobes[i].specular * 3.f, lobes[i].transmitted * 3.f}};
+        }
+        // One sample per pixel, then one for three and for ten, which are gathered in cells.
+        auto dense = buffer(ctx, n * sizeof(QualitySample), true);
+        auto level = [&](const Image& image) {
+            double sum = 0;
+            for (uint i = 0; i < n; ++i)
+                if (g[i].material == 1)
+                    sum += image[i].litHDR.y;
+            return sum;
+        };
+        frame.samples = dense.slice();
+        for (uint spacing : {1u, 3u, 10u}) {
+            // 7919 has no factor in common with the pixel count: unique pixels all over the image.
+            Vector<QualitySample> picked(n / spacing);
+            auto pick = [&](const Vector<QualitySample>& from) {
+                for (uint i = 0; i < picked.size(); ++i)
+                    picked[i] = from[uint(i * 7919ull % n)];
+                check(dense.uploadHost(picked.data(), picked.size() * sizeof(QualitySample)));
+            };
+            frame.correction = uint(picked.size());
+            s.resetHistory();
+            pick(exact);
+            const auto same = render();
+            std::cout << "correction 1/" << spacing << ": agreeing samples " << level(same) / level(full);
+            ensure(std::abs(level(same) / level(full) - 1) < .02 && rmse(same, full, false) < .02 * level(full) / n,
+                   "Correction of a right prediction");
+            s.resetHistory();
+            pick(bright);
+            const auto followed = render();
+            std::cout << ", three times brighter " << level(followed) / level(full) << std::endl;
+            ensure(std::abs(level(followed) / level(full) - 3) < .3, "Correction of a wrong prediction");
+            const auto kept = read<Radiance>(r);
+            for (uint i = 0; i < n; ++i) {
+                Vec3 d = kept[i].diffuse - lobes[i].diffuse, t = kept[i].transmitted - lobes[i].transmitted;
+                ensure(dot(d, d) + dot(t, t) < 1e-12f, "Correction changed the radiance");
+            }
+        }
+        frame.samples = targets.slice();
+        frame.correction = 0;
+        s.resetHistory();
+        ensure(rmse(full, render(), false) < 1e-6, "Correction changed the model");
+    }
+    // Timings are those of the previous frame, read by beginFrame.
+    s.setProfiling(true);
+    render();
+    ensure(s.timings().total() == 0, "Timings before any profiled frame");
+    render();
+    const auto spent = s.timings();
+    std::cout << "stages ms: pack=" << spent.pack << " infer=" << spent.infer << " resolve=" << spent.resolve
+              << " train=" << spent.train << std::endl;
+    // Frozen weights: the training stage is two timestamps with no pass between them.
+    ensure(spent.resolve > 0 && spent.pack > 0 && spent.infer > 0 && spent.train < spent.resolve &&
+               spent.total() < 1000,
+           "GPU stage timings");
+    s.setProfiling(false);
+    ensure(s.timings().total() == 0, "Timings after profiling");
     if (guided) {
         // A changed view may have zero motion at the centre of rotation.
         // Its sharp lobes must not retain an incompatible highlight.
@@ -227,6 +291,35 @@ void quality(Headless& device, bool split, bool guided = false) {
     s.resetHistory();
     verifyBatch(batch);
     std::cout << "camera replay: " << batch << " -> " << (batch + batch / 2) << " -> " << batch << std::endl;
+    // More samples than training points, as traced for the correction. The
+    // selection may exceed the training capacity, and a step still takes one batch.
+    const uint wide = n / 2;
+    auto many = buffer(ctx, wide * 4, true);
+    s.beginFrame();
+    device.submit([&](auto cmd) {
+        s.recordSelect(cmd, e, surface.slice(), many.slice(), wide, 7, true);
+        ctx.barrierToHost(cmd);
+    });
+    auto picked = read<uint>(many);
+    ensure(wide > batch * 2 && std::set<uint>(picked.begin(), picked.end()).size() == wide,
+           "Duplicate picks beyond the batch");
+    Vector<QualitySample> traced;
+    for (auto i : picked) {
+        ensure(i < n, "Index out of range");
+        traced.push_back(samples[i]);
+    }
+    auto wideSamples = buffer(ctx, wide * sizeof(QualitySample), true);
+    auto wideDirect = buffer(ctx, wide * sizeof(Vec3), true);
+    check(wideSamples.uploadHost(traced.data(), wideSamples.size()));
+    check(wideDirect.uploadHost(Vector<Vec3>(wide, {.12f, .21f, .18f}).data(), wideDirect.size()));
+    frame.samples = wideSamples.slice();
+    if (guided)
+        frame.directDiffuse = wideDirect.slice();
+    frame.cameraMoving = false;
+    frame.correction = wide;
+    s.resetHistory();
+    verifyBatch(batch);
+    std::cout << "training on " << batch << " of " << wide << " samples" << std::endl;
 }
 // Compare the synthetic fixture or a complete 96 x 96 RayXel training view.
 void offline(Headless& device, const char* snapshot, const char* block, const char* boundsFile) {

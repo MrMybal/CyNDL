@@ -13,10 +13,14 @@ namespace rayxel::render {
 neural::NdlBuffers pilotBuffers;
 u32 pilotSalt = 0;
 std::vector<u32> pilotTile;
+// One traced sample per pilotDense pixels, more than the training points, for the correction.
+u32 pilotDense = 0;
 } // namespace rayxel::render
 namespace rayxel::neural {
 std::string pilotModel;
 bool pilotHybrid = false;
+// Cold start with the MLPs of the snapshot, a decoder trained on other scenes.
+bool pilotDecoder = false;
 float pilotMlpRate = cyndl::QualityModel::hybridMlpRate;
 } // namespace rayxel::neural
 
@@ -46,7 +50,7 @@ template <class T> void download(rhi::Device& dev, rhi::BufferHandle source, std
 }
 
 int main(int argc, char** argv) try {
-    require(argc >= 5, "pilot RX_ROOT SHOTS OUT capture|online|initial|warm|frozen|hybrid [temporal 0|1] "
+    require(argc >= 5, "pilot RX_ROOT SHOTS OUT capture|paths|online|initial|warm|frozen|hybrid|decoder [temporal 0|1] "
                        "[snapshot] [--jungle]");
     const fs::path rx(argv[1]), out(argv[3]);
     const std::string mode(argv[4]);
@@ -55,21 +59,24 @@ int main(int argc, char** argv) try {
     if (jungle)
         --argc;
     const bool temporal = !capture && argc > 5 && std::string(argv[5]) == "1";
-    if (mode == "frozen" || mode == "hybrid") {
+    if (mode == "frozen" || mode == "hybrid" || mode == "decoder") {
         require(argc == 7, "Missing trained snapshot");
         neural::pilotModel = argv[6];
         neural::pilotHybrid = mode == "hybrid";
+        neural::pilotDecoder = mode == "decoder";
         // Experiments only. The default is the rate that loadHybrid applies.
         if (const char* rate = std::getenv("CYNDL_HYBRID_MLP_RATE"))
             neural::pilotMlpRate = std::stof(rate);
     } else
-        require(capture || mode == "online" || mode == "initial" || mode == "warm", "Unknown mode");
+        require(capture || mode == "paths" || mode == "online" || mode == "initial" || mode == "warm", "Unknown mode");
     std::ifstream plan(argv[2]);
     u32 w = 0, h = 0;
     plan >> w >> h;
     const auto n = w * h;
     const u32 batch = std::min(n, 16384u);
-    require(w > 0 && h > 0 && w <= 1024 && h <= 1024 && n % batch == 0, "Invalid tile count");
+    // Captures read the points back tile by tile. Playback may use a full frame.
+    require(w > 0 && h > 0 && (capture ? w <= 1024 && h <= 1024 && n % batch == 0 : w <= 3840 && h <= 2160),
+            "Invalid image size or tile count");
     if (capture && n > batch)
         pilotTile.resize(batch);
     fs::create_directories(out);
@@ -115,9 +122,20 @@ int main(int argc, char** argv) try {
     settings.ndl.steps = capture ? 1 : 2;
     settings.ndl.spp = capture ? 32 : 1;
     settings.ndl.points = capture ? batch : 4096;
+    // Experiments only: more training points per frame than the Game profile.
+    if (const char* points = std::getenv("CYNDL_POINTS"); points && !capture)
+        settings.ndl.points = u32(std::stoul(points));
+    if (const char* dense = std::getenv("CYNDL_DENSE"); dense && !capture)
+        pilotDense = u32(std::stoul(dense));
     settings.ndlScale = 2;
     settings.gpuTiming = true;
     settings.neural.freezeWeights = mode == "frozen" || mode == "initial";
+    if (mode == "paths") {
+        // What one path per pixel costs: the unbiased tracer, one sample per step, no accumulation.
+        settings.profile = RenderProfile::OfflineUnbiased;
+        settings.samplesPerStep = 1;
+        settings.resetAccumulation = true;
+    }
     std::vector<QualitySurface> g(n);
     std::vector<QualitySample> samples(batch), sums(n);
     std::vector<Vec3> direct(batch), total(n);
@@ -145,12 +163,16 @@ int main(int argc, char** argv) try {
     while (plan >> key >> spp >> eye.x >> eye.y >> eye.z >> aim.x >> aim.y >> aim.z >> cam.verticalFovDeg) {
         require(key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") == std::string::npos,
                 "Invalid key");
-        require(!capture || (spp >= 32 && spp <= 512 && spp % 32 == 0), "Invalid spp");
+        // Below 32, one pass of that many paths: noisy inputs for denoising experiments.
+        require(!capture || (spp >= 1 && spp <= 512 && (spp < 32 || spp % 32 == 0)), "Invalid spp");
+        const u32 perPass = capture ? std::min(spp, 32u) : 1u;
+        if (capture)
+            settings.ndl.spp = perPass;
         pilotSalt = capture ? 1000000u : 0u;
         auto start = std::chrono::steady_clock::now();
         scene.setCamera(cam);
         double gpu = 0;
-        const u32 passes = capture ? spp / 32 : 1;
+        const u32 passes = capture ? spp / perPass : 1;
         for (u32 it = 0; it < passes * (capture ? n / batch : 1); ++it) {
             const u32 first = it / passes * batch;
             const u32 pass = it % passes;
@@ -163,7 +185,7 @@ int main(int argc, char** argv) try {
                        << "," << stats.lastStepMs << "," << stats.ndlUpdates << std::endl;
                 break;
             }
-            require(stats.ndlTrainingPaths == batch * 32, "Unexpected training budget");
+            require(stats.ndlTrainingPaths == batch * perPass, "Unexpected training budget");
             if (!it)
                 download(*device, pilotBuffers.gbuffer, g);
             download(*device, pilotBuffers.samples, samples);

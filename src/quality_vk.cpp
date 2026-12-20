@@ -14,9 +14,14 @@ struct QParams {
     uint screen = 0;
     float pixelSpread = 0.f, radius = 0.f;
     uint rawGradient = 0;
+    uint step = 0;
 };
-static_assert(sizeof(QParams) == 124);
+static_assert(sizeof(QParams) == 128);
 constexpr uint cacheSize = 65536;
+// Passes of the regional comparison of the correction, and the strides of
+// CellMeans, CellKey, CellPacked, CellStat and CellResult in quality.slang.
+constexpr uint gatePasses = 3;
+constexpr uint meansBytes = 80, keyBytes = 32, workBytes = 64, statBytes = 28, resultBytes = 84;
 void need(bool test, const char* why) {
     if (!test)
         throw std::invalid_argument(why);
@@ -32,12 +37,30 @@ struct VkQualitySession::Impl {
     bool reconstructed = false, tracked = false, hadGuide = false;
     uint cursor = 0, stored = 0, sequence = 0;
     vk::ComputeKernel select, prepare, gradient, pack, resolve, residual, filter, gather;
+    // Correction by the traced samples. Created by the first frame that asks for it.
+    vk::ComputeKernel mark, collect, smooth, gate, correct;
+    vk::GpuBuffer tags, means[2], keys, work[2], stat[2], result;
+    std::filesystem::path shaders;
+    uint cells = 0, cellSide = 0;
+    bool corrected = false;
     vk::DescriptorArena arena;
     Extent last{};
     bool locked = false;
+    VkQueryPool queries = VK_NULL_HANDLE;
+    uint stamps = 0;
+    QualityTimings timings{};
+    static constexpr uint stages = 9;
+    ~Impl() {
+        if (queries)
+            ctx.table().vkDestroyQueryPool(ctx.device(), queries, nullptr);
+    }
+    void stamp(VkCommandBuffer cmd) {
+        if (queries)
+            ctx.table().vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries, stamps++);
+    }
     Impl(const vk::VkContext& c, const QualityConfig& config, uint n, uint batch,
          const std::filesystem::path& dir)
-        : ctx(c), cfg(config), capacity(n), trainCapacity(batch) {
+        : ctx(c), cfg(config), capacity(n), trainCapacity(batch), shaders(dir) {
         need(ctx.valid() && n && batch && batch <= (128ull * ctx.limits().maxComputeWorkGroupCount[0]) / 9 &&
                  std::max(n, batch) <= 128ull * ctx.limits().maxComputeWorkGroupCount[0],
              "Invalid quality capacity");
@@ -78,12 +101,39 @@ struct VkQualitySession::Impl {
         prepare = cyndlKernel(ctx, dir, "QualityPrepare", 8, sizeof(QParams));
         gradient = cyndlKernel(ctx, dir, "QualityGradient", 3, sizeof(QParams));
         pack = cyndlKernel(ctx, dir, "QualityPack", 4, sizeof(QParams));
-        resolve = cyndlKernel(ctx, dir, "QualityResolve", 12, sizeof(QParams));
+        resolve = cyndlKernel(ctx, dir, "QualityResolve", 13, sizeof(QParams));
         if (cfg.guided) {
             filter = cyndlKernel(ctx, dir, "QualityFilter", 7, sizeof(QParams));
             gather = cyndlKernel(ctx, dir, "QualityGather", 3, sizeof(QParams));
         }
         residual = cyndlKernel(ctx, dir, "QualityResidual", 4, sizeof(QParams));
+    }
+    static uint cellCount(Extent size, uint side) {
+        return ((size.width + side - 1) / side) * ((size.height + side - 1) / side);
+    }
+    void prepareCorrection(Extent size, uint side) {
+        if (!mark.valid()) {
+            mark = cyndlKernel(ctx, shaders, "QualityMark", 3, sizeof(QParams));
+            collect = cyndlKernel(ctx, shaders, "QualityCollect", 9, sizeof(QParams));
+            smooth = cyndlKernel(ctx, shaders, "QualitySmooth", 4, sizeof(QParams));
+            gate = cyndlKernel(ctx, shaders, "QualityGate", 6, sizeof(QParams));
+            correct = cyndlKernel(ctx, shaders, "QualityCorrect", 7, sizeof(QParams));
+            tags = buffer(ctx, uint64_t(capacity) * 4);
+        }
+        if (side != cellSide)
+            corrected = false;
+        cellSide = side;
+        if (cellCount(size, side) <= cells)
+            return;
+        cells = cellCount(size, side);
+        for (uint i = 0; i < 2; ++i) {
+            means[i] = buffer(ctx, uint64_t(cells) * meansBytes);
+            work[i] = buffer(ctx, uint64_t(cells) * workBytes);
+            stat[i] = buffer(ctx, uint64_t(cells) * statBytes);
+        }
+        keys = buffer(ctx, uint64_t(cells) * keyBytes);
+        result = buffer(ctx, uint64_t(cells) * resultBytes);
+        corrected = false;
     }
     void validate(BufferSlice b, uint64_t sz) {
         need(b.valid() && b.size >= sz && b.size <= ctx.limits().maxStorageBufferRange &&
@@ -133,7 +183,10 @@ vk::VkNetwork& VkQualitySession::network(uint i) {
 }
 uint64_t VkQualitySession::deviceBytes() const {
     uint64_t bytes = p->inputs.size() + p->trainX.size() + p->prev.size() + p->next.size() +
-                     p->indices.size() + p->count.size() + p->replay.size();
+                     p->indices.size() + p->count.size() + p->replay.size() + p->tags.size() + p->keys.size() +
+                     p->result.size();
+    for (uint i = 0; i < 2; ++i)
+        bytes += p->means[i].size() + p->work[i].size() + p->stat[i].size();
     for (uint i = 0; i < 2; ++i) {
         bytes += p->outputs[i].size() + p->labels[i].size() + p->statistics[i].size();
         if (i < config().count())
@@ -141,14 +194,43 @@ uint64_t VkQualitySession::deviceBytes() const {
     }
     return bytes;
 }
+void VkQualitySession::setProfiling(bool on) {
+    if (on == bool(p->queries))
+        return;
+    if (on) {
+        VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        info.queryCount = Impl::stages + 1;
+        need(p->ctx.table().vkCreateQueryPool(p->ctx.device(), &info, nullptr, &p->queries) == VK_SUCCESS,
+             "Cannot create the timestamp pool");
+    } else {
+        p->ctx.table().vkDestroyQueryPool(p->ctx.device(), p->queries, nullptr);
+        p->queries = VK_NULL_HANDLE;
+    }
+    p->stamps = 0;
+    p->timings = {};
+}
+const QualityTimings& VkQualitySession::timings() const {
+    return p->timings;
+}
 void VkQualitySession::beginFrame() {
+    if (p->queries && p->stamps == Impl::stages + 1) {
+        // Keep the previous timings if the frame was not submitted or has not finished.
+        uint64_t t[Impl::stages + 1];
+        bool ready = p->ctx.table().vkGetQueryPoolResults(p->ctx.device(), p->queries, 0, Impl::stages + 1,
+                                                          sizeof(t), t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
+        float* out = &p->timings.prepare;
+        for (uint i = 0; ready && i < Impl::stages; ++i)
+            out[i] = float(double(t[i + 1] - t[i]) * p->ctx.capabilities().timestampPeriodNs * 1e-6);
+    }
+    p->stamps = 0;
     p->arena.beginFrame(0);
     for (uint i = 0; i < config().count(); ++i)
         network(i).beginFrame(0);
 }
 void VkQualitySession::resetHistory() {
     p->last = {};
-    p->reconstructed = p->tracked = p->hadGuide = false;
+    p->reconstructed = p->tracked = p->hadGuide = p->corrected = false;
     p->cursor = p->stored = p->sequence = 0;
 }
 void VkQualitySession::recordUpload(VkCommandBuffer cmd, const QualityModel& model, uint i,
@@ -160,8 +242,10 @@ void VkQualitySession::recordUpload(VkCommandBuffer cmd, const QualityModel& mod
 }
 void VkQualitySession::recordSelect(VkCommandBuffer cmd, Extent e, BufferSlice g, BufferSlice dst, uint n,
                                     uint frame, bool mixed) {
-    need(n > 0, "Empty selection");
-    auto pc = p->params(e, g, n);
+    // More than the training batch can be selected, for the correction.
+    need(n > 0 && n <= e.count(), "Invalid selection");
+    auto pc = p->params(e, g, 0);
+    pc.count = n;
     p->validate(dst, 4ull * n);
     pc.frame = frame + p->cfg.seed * 1664525u;
     pc.mixed = mixed;
@@ -205,15 +289,24 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
                    p->hadGuide == bool(pc.hasGuide);
     }
     need(pc.guided || (!pc.hasGuide && !f.directDiffuse.valid()), "Guides require guided weights");
+    if (p->queries) {
+        need(!p->stamps, "One profiled recordLighting per beginFrame");
+        p->ctx.table().vkCmdResetQueryPool(cmd, p->queries, 0, Impl::stages + 1);
+    }
     if (pc.hasGuide)
         p->validate(f.indirectGuide, uint64_t(n) * sizeof(IndirectGuide));
     p->validate(f.hdr, uint64_t(n) * sizeof(Pixel));
     p->validate(f.radiance, uint64_t(n) * sizeof(Radiance));
+    p->stamp(cmd);
+    if (f.correction)
+        p->validate(f.samples, uint64_t(f.correction) * sizeof(QualitySample));
+    // The training takes its points all over the samples of the correction.
+    const uint stride = f.points && f.correction > f.points ? f.correction / f.points : 1;
     if (f.points) {
         need(!p->locked && f.steps && f.steps <= 2, "Invalid training or frozen snapshot");
-        p->validate(f.samples, uint64_t(f.points) * sizeof(QualitySample));
+        p->validate(f.samples, uint64_t(f.points) * stride * sizeof(QualitySample));
         if (pc.guided)
-            p->validate(f.directDiffuse, uint64_t(f.points) * sizeof(Vec3));
+            p->validate(f.directDiffuse, uint64_t(f.points) * stride * sizeof(Vec3));
         // Retain a stratified subset of earlier camera views. The read range
         // ends before the new writes, including when the ring wraps around.
         // Use the stable, filtered prediction as the memory target. Reusing
@@ -227,12 +320,15 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
         pc.batch = f.points;
         if (f.cameraMoving && f.temporal)
             pc.batch += std::min({pc.available / 4, f.points / 2, std::min(n, p->trainCapacity) - f.points});
-        p->run(cmd, p->prepare, pc, pc.batch,
+        auto pp = pc;
+        pp.step = stride;
+        p->run(cmd, p->prepare, pp, pc.batch,
                {f.surface, p->trainX.slice(), f.samples, p->labels[0].slice(), p->labels[1].slice(),
                 p->replay.slice(), p->prev.slice(), pc.guided ? f.directDiffuse : f.samples});
         p->cursor = (pc.cursor + pc.saveCount) % cacheSize;
         p->stored = std::min(cacheSize, p->stored + pc.saveCount);
     }
+    p->stamp(cmd);
     for (uint i = 0; i < config().count(); ++i) {
         network(i).setWeightsFrozen(!f.points);
         if (f.points) {
@@ -247,9 +343,11 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
             }
         }
     }
+    p->stamp(cmd);
     p->ctx.barrierAllComputeTransfer(cmd);
     p->ctx.table().vkCmdFillBuffer(cmd, p->count.handle(), 0, 4, low);
     p->run(cmd, p->pack, pc, n, {f.surface, p->inputs.slice(), p->indices.slice(), p->count.slice()});
+    p->stamp(cmd);
     // A subpixel movement must not replace the entire lighting model. Keep
     // the same weights across start/stop events and adapt per surface instead.
     const bool useEma = config().base.ema;
@@ -260,30 +358,81 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
         else
             check(network(i).recordInferIndirect(cmd, x, y, p->count.slice(), n, useEma));
     }
+    p->stamp(cmd);
     p->run(cmd, p->resolve, pc, n,
            {f.surface, p->prev.slice(), p->outputs[0].slice(), p->outputs[1].slice(), p->indices.slice(),
             p->next.slice(), f.radiance, f.hdr, pc.hasGuide ? f.indirectGuide : f.surface,
             pc.track ? f.reflections : f.surface,
             pc.reconstruct ? p->statistics[0].slice() : f.surface,
-            pc.reconstruct ? p->statistics[1].slice() : p->inputs.slice()});
+            pc.reconstruct ? p->statistics[1].slice() : p->inputs.slice(),
+            pc.reconstruct ? f.reconstructed : p->inputs.slice()});
+    p->stamp(cmd);
     // Reuse the now-dead inference inputs as 20-byte half-resolution gathers.
     // The effect never enters the training residuals, replay or histories.
     if (pc.screen)
         p->run(cmd, p->gather, pc, reduced(f.size, Resolution::Half).count(),
                {f.surface, f.radiance, p->inputs.slice()});
+    p->stamp(cmd);
     if (pc.reconstruct || pc.screen) {
         p->run(cmd, p->filter, pc, n,
                {f.surface, p->next.slice(), p->statistics[1].slice(), f.radiance,
                 pc.reconstruct ? f.reconstructed : p->outputs[0].slice(), p->inputs.slice(),
                 pc.screen ? f.screenOutput : p->outputs[1].slice()});
     }
+    p->stamp(cmd);
+    if (f.correction) {
+        // Cells gather the samples. With very few of them they are larger. With
+        // one per pixel they are the pixels, and more passes reach as far.
+        const uint spacing = n / f.correction;
+        const uint side = spacing < 2 ? 1 : spacing < 128 ? 4 : 8;
+        const uint smoothPasses = side == 1 ? 5 : 3;
+        p->prepareCorrection(f.size, side);
+        const uint cells = Impl::cellCount(f.size, side);
+        auto cc = pc;
+        cc.count = f.correction;
+        cc.history = pc.history && p->corrected;
+        cc.step = side << 16;
+        p->ctx.barrierAllComputeTransfer(cmd);
+        p->ctx.table().vkCmdFillBuffer(cmd, p->tags.handle(), 0, 4ull * n, 0);
+        p->run(cmd, p->mark, cc, f.correction, {f.surface, f.samples, p->tags.slice()});
+        // prev is still the history of the last frame, and next that of this one.
+        p->run(cmd, p->collect, cc, cells,
+               {f.surface, p->prev.slice(), p->tags.slice(), f.samples, f.radiance, p->means[0].slice(),
+                p->means[1].slice(), p->keys.slice(), p->work[0].slice()});
+        std::swap(p->means[0], p->means[1]);
+        for (uint k = 0; k < smoothPasses; ++k) {
+            cc.step = (side << 16) | (1u << k);
+            p->run(cmd, p->smooth, cc, cells, {f.surface, p->keys.slice(), p->work[0].slice(), p->work[1].slice()});
+            std::swap(p->work[0], p->work[1]);
+        }
+        // The halves are compared over a region that starts where their filter stopped.
+        for (uint k = 0; k < gatePasses; ++k) {
+            cc.step = (side << 16) | (1u << (smoothPasses + k)) | (k == 0 ? 0x40000000u : 0u) |
+                      (k + 1 == gatePasses ? 0x80000000u : 0u);
+            p->run(cmd, p->gate, cc, cells,
+                   {f.surface, p->keys.slice(), p->work[0].slice(), p->stat[0].slice(), p->stat[1].slice(),
+                    p->result.slice()});
+            std::swap(p->stat[0], p->stat[1]);
+        }
+        cc.step = side << 16;
+        p->run(cmd, p->correct, cc, n,
+               {f.surface, p->keys.slice(), p->result.slice(), f.radiance, f.hdr,
+                pc.reconstruct ? f.reconstructed : p->inputs.slice(), pc.screen ? f.screenOutput : p->outputs[0].slice()});
+    }
+    p->corrected = f.correction != 0;
+    p->stamp(cmd);
     if (pc.reconstruct)
         std::swap(p->statistics[0], p->statistics[1]);
     p->reconstructed = pc.reconstruct;
     p->tracked = pc.track;
     p->hadGuide = pc.hasGuide;
-    if (f.points)
-        p->run(cmd, p->residual, pc, f.points, {f.surface, f.samples, f.radiance, p->next.slice()});
+    if (f.points) {
+        // Every traced sample tells where the prediction is wrong.
+        auto rp = pc;
+        rp.count = std::max(f.points, f.correction);
+        p->run(cmd, p->residual, rp, rp.count, {f.surface, f.samples, f.radiance, p->next.slice()});
+    }
+    p->stamp(cmd);
     std::swap(p->prev, p->next);
     p->last = f.size;
 }

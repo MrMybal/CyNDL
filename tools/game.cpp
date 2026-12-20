@@ -232,7 +232,22 @@ void convert(const fs::path& weights, const fs::path& dest, const fs::path& bloc
     }
     auto again = fixed.infer(g);
     require(!std::memcmp(again.data(), after.data(), g.size() * sizeof(Radiance)), "Frozen output changed");
-    std::cout << "v5 frozen unchanged, Hybrid updated both grids\n";
+    // A decoder start keeps the MLPs alone, whatever the bounds of the new scene.
+    auto elsewhere = cfg;
+    const auto extent = cfg.base.bounds.hi - cfg.base.bounds.lo;
+    elsewhere.base.bounds = {cfg.base.bounds.lo - extent, cfg.base.bounds.hi + extent * 2.f};
+    auto decoder = QualityModel::loadDecoder(dest, elsewhere);
+    const QualityModel cold(elsewhere);
+    require(!decoder.frozen() && decoder.config() == elsewhere, "Decoder configuration");
+    for (uint j = 0; j < 2; j++) {
+        auto& d = decoder.network(j);
+        require(d.mlpMasterParams() == fixed.network(j).mlpMasterParams() &&
+                    d.mlpEmaParams() == d.mlpMasterParams() &&
+                    d.encMasterParams() == cold.network(j).encMasterParams(),
+                "Decoder must keep the MLPs and start the grids untrained");
+    }
+    require(std::isfinite(decoder.train(probe, samples, direct)), "Decoder training failed");
+    std::cout << "v5 frozen unchanged, Hybrid updated both grids, decoder starts untrained grids\n";
 }
 } // namespace
 int main(int argc, char** argv) try {

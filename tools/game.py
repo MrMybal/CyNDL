@@ -161,7 +161,8 @@ class Game(nn.Module):
             pos = end
         check(pos == flat.size and np.isfinite(flat).all(), "parameter count or value")
 
-    def encode(self, x):
+    def encode(self, x, shift=0):
+        # shift selects one of several grid tables stored end to end, per point.
         p = x[:, None, :3] * self.res
         i = torch.minimum(p.long(), self.res - 1)
         frac = (p - i).unsqueeze(2)
@@ -169,7 +170,7 @@ class Game(nn.Module):
         side = self.res + 1
         dense = a + side * (b + side * c)
         hashed = (a ^ (b * 2654435761) ^ (c * 805459861)) & 16383
-        indices = self.offset[:, None] + torch.where(side**3 <= 16384, dense, hashed)
+        indices = self.offset[:, None] + torch.where(side**3 <= 16384, dense, hashed) + shift
         wx, wy, wz = torch.where(self.corners.bool(), frac, 1-frac).unbind(-1)
         weights = (wx * (wy * wz)).unsqueeze(-1)
         common = torch.cat((sh(x[:, 6:9], 2), blob(x[:, 9:10]), x[:, 10:]), 1)
