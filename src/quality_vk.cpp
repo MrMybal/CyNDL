@@ -22,6 +22,10 @@ constexpr uint cacheSize = 65536;
 // CellMeans, CellKey, CellPacked, CellStat and CellResult in quality.slang.
 constexpr uint gatePasses = 3;
 constexpr uint meansBytes = 80, keyBytes = 32, workBytes = 64, statBytes = 28, resultBytes = 84;
+// Share of the earlier samples the correction keeps each frame.
+constexpr float correctionKeep = 31.f / 32.f;
+// Predictions are not saved as examples before the model has followed the light.
+constexpr uint settleFrames = 16;
 void need(bool test, const char* why) {
     if (!test)
         throw std::invalid_argument(why);
@@ -35,7 +39,7 @@ struct VkQualitySession::Impl {
     vk::GpuBuffer inputs, trainX, outputs[2], labels[2], prev, next, indices, count;
     vk::GpuBuffer replay, statistics[2];
     bool reconstructed = false, tracked = false, hadGuide = false;
-    uint cursor = 0, stored = 0, sequence = 0;
+    uint cursor = 0, stored = 0, sequence = 0, settled = 0;
     vk::ComputeKernel select, prepare, gradient, pack, resolve, residual, filter, gather;
     // Correction by the traced samples. Created by the first frame that asks for it.
     vk::ComputeKernel mark, collect, smooth, gate, correct;
@@ -46,21 +50,39 @@ struct VkQualitySession::Impl {
     vk::DescriptorArena arena;
     Extent last{};
     bool locked = false;
-    VkQueryPool queries = VK_NULL_HANDLE;
-    uint stamps = 0;
+    // What belongs to one frame in flight. The commands of the slot are complete
+    // when beginFrame returns to it, and those submitted before them as well.
+    struct Slot {
+        VkQueryPool queries = VK_NULL_HANDLE;
+        uint stamps = 0;
+        Vector<vk::GpuBuffer> retired;
+    };
+    Vector<Slot> slots;
+    uint current = 0;
+    bool profiling = false;
     QualityTimings timings{};
     static constexpr uint stages = 9;
     ~Impl() {
-        if (queries)
-            ctx.table().vkDestroyQueryPool(ctx.device(), queries, nullptr);
+        for (auto& s : slots)
+            if (s.queries)
+                ctx.table().vkDestroyQueryPool(ctx.device(), s.queries, nullptr);
     }
     void stamp(VkCommandBuffer cmd) {
-        if (queries)
-            ctx.table().vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries, stamps++);
+        auto& s = slots[current];
+        if (profiling)
+            ctx.table().vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.queries, s.stamps++);
+    }
+    // Earlier frames may still read the buffer that this one replaces.
+    void replace(vk::GpuBuffer& old, uint64_t bytes) {
+        auto fresh = buffer(ctx, bytes);
+        if (old.size())
+            slots[current].retired.push_back(std::move(old));
+        old = std::move(fresh);
     }
     Impl(const vk::VkContext& c, const QualityConfig& config, uint n, uint batch,
-         const std::filesystem::path& dir)
-        : ctx(c), cfg(config), capacity(n), trainCapacity(batch), shaders(dir) {
+         const std::filesystem::path& dir, uint frameSlots)
+        : ctx(c), cfg(config), capacity(n), trainCapacity(batch), shaders(dir), slots(frameSlots) {
+        need(frameSlots > 0, "Invalid frame slot count");
         need(ctx.valid() && n && batch && batch <= (128ull * ctx.limits().maxComputeWorkGroupCount[0]) / 9 &&
                  std::max(n, batch) <= 128ull * ctx.limits().maxComputeWorkGroupCount[0],
              "Invalid quality capacity");
@@ -76,7 +98,7 @@ struct VkQualitySession::Impl {
             info.enableFusedInference = true;
             info.maxInferBatchSize = n;
             info.maxTrainBatchSize = batch;
-            info.maxFramesInFlight = 1;
+            info.maxFramesInFlight = frameSlots;
             nets[k] = take(vk::VkNetwork::create(ctx, info));
             outputs[k] = alloc(n, 4 * info.config.mlp.outputDim);
             labels[k] = alloc(batch, 4 * info.config.mlp.outputDim);
@@ -96,7 +118,7 @@ struct VkQualitySession::Impl {
         }
         indices = alloc(n, 4);
         count = alloc(1, 4);
-        arena = take(vk::DescriptorArena::create(ctx, {1}));
+        arena = take(vk::DescriptorArena::create(ctx, {frameSlots}));
         select = cyndlKernel(ctx, dir, "QualitySelect", 3, sizeof(QParams));
         prepare = cyndlKernel(ctx, dir, "QualityPrepare", 8, sizeof(QParams));
         gradient = cyndlKernel(ctx, dir, "QualityGradient", 3, sizeof(QParams));
@@ -127,12 +149,12 @@ struct VkQualitySession::Impl {
             return;
         cells = cellCount(size, side);
         for (uint i = 0; i < 2; ++i) {
-            means[i] = buffer(ctx, uint64_t(cells) * meansBytes);
-            work[i] = buffer(ctx, uint64_t(cells) * workBytes);
-            stat[i] = buffer(ctx, uint64_t(cells) * statBytes);
+            replace(means[i], uint64_t(cells) * meansBytes);
+            replace(work[i], uint64_t(cells) * workBytes);
+            replace(stat[i], uint64_t(cells) * statBytes);
         }
-        keys = buffer(ctx, uint64_t(cells) * keyBytes);
-        result = buffer(ctx, uint64_t(cells) * resultBytes);
+        replace(keys, uint64_t(cells) * keyBytes);
+        replace(result, uint64_t(cells) * resultBytes);
         corrected = false;
     }
     void validate(BufferSlice b, uint64_t sz) {
@@ -171,8 +193,8 @@ struct VkQualitySession::Impl {
     }
 };
 VkQualitySession::VkQualitySession(const vk::VkContext& c, const QualityConfig& config, uint n, uint b,
-                                   const std::filesystem::path& dir)
-    : p(std::make_unique<Impl>(c, config, n, b, dir)) {}
+                                   const std::filesystem::path& dir, uint frameSlots)
+    : p(std::make_unique<Impl>(c, config, n, b, dir, frameSlots)) {}
 VkQualitySession::~VkQualitySession() = default;
 const QualityConfig& VkQualitySession::config() const {
     return p->cfg;
@@ -195,43 +217,52 @@ uint64_t VkQualitySession::deviceBytes() const {
     return bytes;
 }
 void VkQualitySession::setProfiling(bool on) {
-    if (on == bool(p->queries))
+    if (on == p->profiling)
         return;
-    if (on) {
-        VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-        info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        info.queryCount = Impl::stages + 1;
-        need(p->ctx.table().vkCreateQueryPool(p->ctx.device(), &info, nullptr, &p->queries) == VK_SUCCESS,
-             "Cannot create the timestamp pool");
-    } else {
-        p->ctx.table().vkDestroyQueryPool(p->ctx.device(), p->queries, nullptr);
-        p->queries = VK_NULL_HANDLE;
+    // The pools stay until the session ends: frames in flight may write to them.
+    for (auto& s : p->slots) {
+        if (on && !s.queries) {
+            VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            info.queryCount = Impl::stages + 1;
+            need(p->ctx.table().vkCreateQueryPool(p->ctx.device(), &info, nullptr, &s.queries) == VK_SUCCESS,
+                 "Cannot create the timestamp pool");
+        }
+        s.stamps = 0;
     }
-    p->stamps = 0;
+    p->profiling = on;
     p->timings = {};
 }
 const QualityTimings& VkQualitySession::timings() const {
     return p->timings;
 }
-void VkQualitySession::beginFrame() {
-    if (p->queries && p->stamps == Impl::stages + 1) {
+uint VkQualitySession::frameSlots() const {
+    return uint(p->slots.size());
+}
+void VkQualitySession::beginFrame(uint slot) {
+    need(slot < frameSlots(), "Invalid frame slot");
+    p->current = slot;
+    auto& s = p->slots[slot];
+    s.retired.clear();
+    if (p->profiling && s.stamps == Impl::stages + 1) {
         // Keep the previous timings if the frame was not submitted or has not finished.
         uint64_t t[Impl::stages + 1];
-        bool ready = p->ctx.table().vkGetQueryPoolResults(p->ctx.device(), p->queries, 0, Impl::stages + 1,
-                                                          sizeof(t), t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
+        bool ready =
+            p->ctx.table().vkGetQueryPoolResults(p->ctx.device(), s.queries, 0, Impl::stages + 1, sizeof(t),
+                                                 t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
         float* out = &p->timings.prepare;
         for (uint i = 0; ready && i < Impl::stages; ++i)
             out[i] = float(double(t[i + 1] - t[i]) * p->ctx.capabilities().timestampPeriodNs * 1e-6);
     }
-    p->stamps = 0;
-    p->arena.beginFrame(0);
+    s.stamps = 0;
+    p->arena.beginFrame(slot);
     for (uint i = 0; i < config().count(); ++i)
-        network(i).beginFrame(0);
+        network(i).beginFrame(slot);
 }
 void VkQualitySession::resetHistory() {
     p->last = {};
     p->reconstructed = p->tracked = p->hadGuide = p->corrected = false;
-    p->cursor = p->stored = p->sequence = 0;
+    p->cursor = p->stored = p->sequence = p->settled = 0;
 }
 void VkQualitySession::recordUpload(VkCommandBuffer cmd, const QualityModel& model, uint i,
                                     StagingRange staging) {
@@ -289,14 +320,19 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
                    p->hadGuide == bool(pc.hasGuide);
     }
     need(pc.guided || (!pc.hasGuide && !f.directDiffuse.valid()), "Guides require guided weights");
-    if (p->queries) {
-        need(!p->stamps, "One profiled recordLighting per beginFrame");
-        p->ctx.table().vkCmdResetQueryPool(cmd, p->queries, 0, Impl::stages + 1);
+    need(f.lightingChange >= 0 && f.lightingChange <= 1, "Invalid lighting change");
+    if (p->profiling) {
+        need(!p->slots[p->current].stamps, "One profiled recordLighting per beginFrame");
+        p->ctx.table().vkCmdResetQueryPool(cmd, p->slots[p->current].queries, 0, Impl::stages + 1);
     }
     if (pc.hasGuide)
         p->validate(f.indirectGuide, uint64_t(n) * sizeof(IndirectGuide));
     p->validate(f.hdr, uint64_t(n) * sizeof(Pixel));
     p->validate(f.radiance, uint64_t(n) * sizeof(Radiance));
+    // The oldest examples go first. After a full change none remains, and the
+    // next ones wait until the predictions they save have followed the light.
+    p->stored = uint(float(p->stored) * (1.f - f.lightingChange));
+    p->settled = uint(float(p->settled) * (1.f - f.lightingChange));
     p->stamp(cmd);
     if (f.correction)
         p->validate(f.samples, uint64_t(f.correction) * sizeof(QualitySample));
@@ -312,11 +348,13 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
         // Use the stable, filtered prediction as the memory target. Reusing
         // a noisy one-path sample repeatedly can burn bright spots into the grid.
         pc.saveCount =
-            f.temporal && (!f.cameraMoving || pc.guided) && pc.history && p->sequence >= 16
-                ? std::min(f.points, f.cameraMoving ? 128u : 512u) : 0u;
+            f.temporal && (!f.cameraMoving || pc.guided) && pc.history && p->settled >= settleFrames
+                ? std::min(f.points, f.cameraMoving ? 128u : 512u)
+                : 0u;
         pc.cursor = p->cursor;
         pc.available = std::min(p->stored, cacheSize - pc.saveCount);
         pc.frame = p->sequence++;
+        ++p->settled;
         pc.batch = f.points;
         if (f.cameraMoving && f.temporal)
             pc.batch += std::min({pc.available / 4, f.points / 2, std::min(n, p->trainCapacity) - f.points});
@@ -391,6 +429,7 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
         auto cc = pc;
         cc.count = f.correction;
         cc.history = pc.history && p->corrected;
+        cc.radius = correctionKeep * (1.f - f.lightingChange);
         cc.step = side << 16;
         p->ctx.barrierAllComputeTransfer(cmd);
         p->ctx.table().vkCmdFillBuffer(cmd, p->tags.handle(), 0, 4ull * n, 0);

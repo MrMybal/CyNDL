@@ -3,7 +3,7 @@
 #include <cynnl/version.hpp>
 #include <stdexcept>
 
-static_assert(CYNNL_VERSION == 400, "CyNDL requires CyNNL 0.4.0");
+static_assert(CYNNL_VERSION >= 400 && CYNNL_VERSION < 500, "CyNDL requires CyNNL 0.4.x");
 namespace cyndl {
 namespace {
 #include "shared.h"

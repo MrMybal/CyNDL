@@ -1,16 +1,16 @@
 ---
 id: quickstart
 title: Compiler et exécuter sur CPU
-description: Compiler avec CyNNL 0.4.0 et produire 14 400 pixels HDR.
+description: Compiler avec CyNNL 0.4 et produire 14 400 pixels HDR.
 section: Manuel
 parent: overview
 order: 1
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Compiler depuis un dossier vide {#build}
 
-Utilisez un compilateur C++20, CMake 3.23 ou ultérieur, Git et Ninja. Placez les dépôts côte à côte. Les sources exigent exactement CyNNL 0.4.0. Si vous développez aussi CyNNL, utilisez une copie distincte pour cette dépendance.
+Utilisez un compilateur C++20, CMake 3.23 ou ultérieur, Git et Ninja. Placez les dépôts côte à côte. Les sources acceptent CyNNL 0.4.x. La révision ci-dessous est la 0.4.0. Si vous développez aussi CyNNL, utilisez une copie distincte pour cette dépendance.
 
 ```sh
 git clone https://github.com/MrMybal/CyNNL.git

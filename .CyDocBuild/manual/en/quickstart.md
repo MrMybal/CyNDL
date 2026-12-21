@@ -1,16 +1,16 @@
 ---
 id: quickstart
 title: Build and run on CPU
-description: Build against CyNNL 0.4.0 and produce 14,400 HDR pixels.
+description: Build against CyNNL 0.4 and produce 14,400 HDR pixels.
 section: Manual
 parent: overview
 order: 1
-revision: 1
+revision: 2
 ---
 
 ## Build from a clean directory {#build}
 
-Use a C++20 toolchain, CMake 3.23 or later, Git and Ninja. Put both repositories side by side. The current source checks for CyNNL 0.4.0 exactly. Use a separate dependency checkout if you also work on CyNNL.
+Use a C++20 toolchain, CMake 3.23 or later, Git and Ninja. Put both repositories side by side. The source accepts CyNNL 0.4.x. The revision below is 0.4.0. Use a separate dependency checkout if you also work on CyNNL.
 
 ```sh
 git clone https://github.com/MrMybal/CyNNL.git

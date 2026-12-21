@@ -848,9 +848,12 @@ void QualityResidual(uint i:SV_DispatchThreadID){
 // q.step holds the dilation of a filter pass in its low 16 bits and the side
 // of a cell in the next 8.
 uint cellSide(){return max(1u,(q.step>>16)&255u);}
-// Share of the earlier samples kept each frame, margin of the comparison of
-// the two halves, and relative correction beyond which the detail is dropped.
-static const float kKeep=31.f/32.f, kMargin=1.f, kDetail=1.f;
+// Share of the earlier samples kept this frame, less when the lighting changes.
+// No pass of the correction has another use for the radius.
+float keptShare(){return q.radius;}
+// Margin of the comparison of the two halves, and relative correction beyond
+// which the detail is dropped.
+static const float kMargin=1.f, kDetail=1.f;
 struct CellKey {
     float3 position;
     float depth;
@@ -1018,8 +1021,8 @@ void QualityCollect(uint k:SV_DispatchThreadID){
         if(m.na>0.f)m.a=scaled(m.a,1.f/m.na);
         if(m.nb>0.f)m.b=scaled(m.b,1.f/m.nb);
         if(!finite(m.a) || !finite(m.b))m=(CellMeans)0;
-        m.na*=kKeep;
-        m.nb*=kKeep;
+        m.na*=keptShare();
+        m.nb*=keptShare();
     }
     // The prediction at the anchor stands for the cell. A sample traced at
     // another pixel is moved there with the difference the prediction itself
@@ -1205,8 +1208,18 @@ void QualityCorrect(uint i:SV_DispatchThreadID){
     float3 delta=qDivisor(a.kd)*(fixed.diffuse-cache.diffuse)+qDivisor(qFresnel(a))*(fixed.specular-cache.specular)+
                  qDivisor(a.kt)*(fixed.transmitted-cache.transmitted);
     if(!all(isfinite(delta)))return;
-    hdr[i].litHDR=max(hdr[i].litHDR+delta,0.f);
-    if(q.reconstruct!=0)reconstructed[i].litHDR=max(reconstructed[i].litHDR+delta,0.f);
-    if(q.screen!=0)screen[i].litHDR=max(screen[i].litHDR+delta,0.f);
+    // The correction was measured against the light of hdr. The reconstruction
+    // averages the diffuse over time at another rate, so while the prediction
+    // moves the two differ, and the same correction would overshoot one of them.
+    // Start from hdr as far as the samples are trusted.
+    float3 raw=hdr[i].litHDR, change=delta;
+    hdr[i].litHDR=max(raw+delta,0.f);
+    if(q.reconstruct!=0){
+        float3 base=reconstructed[i].litHDR;
+        change+=saturate(strength.x)*(raw-base);
+        reconstructed[i].litHDR=max(base+change,0.f);
+    }
+    // The screen output adds its effects to the reconstruction if there is one.
+    if(q.screen!=0)screen[i].litHDR=max(screen[i].litHDR+change,0.f);
 }
 #endif

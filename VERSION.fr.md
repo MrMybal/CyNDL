@@ -2,13 +2,14 @@
 
 [English](VERSION.md) · [README](README.fr.md) · [MIT](LICENSE)
 
-Les sources déclarent la version 0.3.0 dans [CMake](CMakeLists.txt). Elles exigent [CyNNL 0.4.0](https://github.com/MrMybal/CyNNL/tree/e2d1a90b2505ab5409361ef04d010060493e0131). Le lecteur hors ligne est généré avec CyDoc 0.2.0.
+Les sources déclarent la version 0.3.0 dans [CMake](CMakeLists.txt). Elles exigent CyNNL 0.4.x, par exemple la [0.4.0](https://github.com/MrMybal/CyNNL/tree/e2d1a90b2505ab5409361ef04d010060493e0131). Le lecteur hors ligne est généré avec CyDoc 0.2.0.
 
 ## Modes d’éclairage
 
 - Le modèle classique expose deux lobes RVB. Les fichiers utilisant la direction de vue emploient le format v1. L’encodage expérimental de la direction réfléchie utilise le format v2.
 - Le format de qualité v3 ajoute la transmission, avec un réseau commun ou deux réseaux séparant le diffus des reflets et de la transmission. Le profil guidé ajoute des cibles diffuses directes et indirectes en v4, puis un réseau diffus indépendant de la vue en v5.
 - Le profil Vulkan guidé accepte une reconstruction temporelle, un guide de réflexion et les options GTAO et SSGI. Le moteur fournit les échantillons de la scène, le mouvement et les estimations facultatives des sondes.
+- La session de qualité Vulkan accepte plusieurs images en vol. Le moteur lui signale un changement de lumière, pour que la correction par les échantillons tracés suive le nouvel éclairage.
 
 ## Limites
 

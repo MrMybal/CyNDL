@@ -2,13 +2,14 @@
 
 [Français](VERSION.fr.md) · [README](README.md) · [MIT](LICENSE)
 
-This source tree declares version 0.3.0 in [CMake](CMakeLists.txt). It requires [CyNNL 0.4.0](https://github.com/MrMybal/CyNNL/tree/e2d1a90b2505ab5409361ef04d010060493e0131). The offline reader is built with CyDoc 0.2.0.
+This source tree declares version 0.3.0 in [CMake](CMakeLists.txt). It requires CyNNL 0.4.x, for example [0.4.0](https://github.com/MrMybal/CyNNL/tree/e2d1a90b2505ab5409361ef04d010060493e0131). The offline reader is built with CyDoc 0.2.0.
 
 ## Lighting paths
 
 - The classic model exposes two RGB lobes. View-direction snapshots use v1. The experimental reflection-direction encoding uses v2.
 - Quality v3 adds transmission, with a choice of one network or separate diffuse and specular/transmission networks. The guided profile adds direct and indirect diffuse targets in v4 and a view-independent diffuse network in v5.
 - The guided Vulkan path supports temporal reconstruction, a reflection guide and optional GTAO and SSGI. The host provides all scene-specific samples, motion and optional probe estimates.
+- The Vulkan quality session accepts several frames in flight. The host signals a change of lighting to it, so that the correction by traced samples follows the new light.
 
 ## Limits
 

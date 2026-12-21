@@ -20,7 +20,7 @@
 
 CyNDL is a C++20 library for rendering engines. It learns the lighting of visible surfaces from path-traced samples and reconstructs a linear HDR image from a G-buffer. The host supplies primary visibility. A CPU implementation and an optional Vulkan backend share the same model configuration.
 
-> **CyNDL 0.3.0 requires CyNNL 0.4.0.** Use the exact revision below. See the [version notes and limitations](VERSION.md) and the [issue tracker](https://github.com/MrMybal/CyNDL/issues).
+> **CyNDL 0.3.0 requires CyNNL 0.4.x.** The revision below is 0.4.0. See the [version notes and limitations](VERSION.md) and the [issue tracker](https://github.com/MrMybal/CyNDL/issues).
 
 <p align="center"><a href="Documentation/Documentation.html#/en/overview/compare"><img src="Documentation/DocData/assets/images/showcase.png" width="512" alt="Two-network lighting of a glass sphere and a metal panel in RayXel Showcase"></a></p>
 

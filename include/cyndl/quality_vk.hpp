@@ -33,6 +33,14 @@ struct QualityFrame {
     // are averaged in cells of 4x4 or 8x8 pixels, with 460 bytes of buffers for
     // each cell and 4 for each pixel. One per pixel are filtered per pixel.
     uint correction = 0;
+    // How much the lighting changed since the last frame, from 0 to 1: the share
+    // of what was measured before that no longer holds. Give 1 when a lamp is
+    // switched or the sun jumps, and .25 on each frame of a gradual change, as
+    // of a moving lamp. It drops the replayed examples and the earlier samples of
+    // the correction, which would otherwise hold the image to the former light.
+    // The weights are kept and learn on: without a correction, the image follows
+    // only as fast as they do.
+    float lightingChange = 0.f;
 };
 // GPU time of each stage of recordLighting, in milliseconds. train covers the
 // forward, gradient and backward passes of both networks.
@@ -43,17 +51,24 @@ struct QualityTimings {
         return prepare + train + pack + infer + resolve + gather + filter + correct + residual;
     }
 };
-// Single queue. Call beginFrame only after the previous submission completes.
+// Single queue, frames submitted in the order they are recorded. As for
+// VkNdlSession, call beginFrame(slot) once per frame, after the frame that last
+// used this slot has completed. With frameSlots of 1, that is the previous one.
+// With more, a buffer the host writes for a frame needs one copy per slot.
 // Selection and training must use the same per-pixel surfaces in the same frame.
+// Destroy the session only once its last frame has completed.
 class VkQualitySession {
   public:
     VkQualitySession(const vk::VkContext&, const QualityConfig&, uint maxPixels, uint maxPoints,
-                     const std::filesystem::path& shaderDirectory = {});
+                     const std::filesystem::path& shaderDirectory = {}, uint frameSlots = 1);
     ~VkQualitySession();
     const QualityConfig& config() const;
     vk::VkNetwork& network(uint head);
     uint64_t deviceBytes() const;
-    void beginFrame();
+    void beginFrame(uint slot = 0);
+    uint frameSlots() const;
+    // Forget the previous frames, as after a cut. For a change of lighting alone,
+    // prefer QualityFrame::lightingChange, which keeps the surface history.
     void resetHistory();
     void recordUpload(VkCommandBuffer, const QualityModel&, uint head, StagingRange);
     // points may exceed maxPoints, up to one per pixel, to trace samples for the correction.
@@ -63,7 +78,8 @@ class VkQualitySession {
     void recordLighting(VkCommandBuffer, const QualityFrame&);
     BufferSlice inferenceCount() const;
     // Optional timestamps around the stages of recordLighting. beginFrame reads
-    // those of the previous frame, so timings() lags one frame behind.
+    // those of the frame that last used the slot, so timings() lags behind by
+    // the number of slots.
     void setProfiling(bool);
     const QualityTimings& timings() const;
 

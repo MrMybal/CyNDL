@@ -3,6 +3,19 @@
 #include <cyndl/quality_vk.hpp>
 #include <set>
 using namespace lab;
+static void upload(Headless& device, VkQualitySession& session, const QualityModel& cpu) {
+    const auto& ctx = device.context();
+    session.beginFrame();
+    for (uint j = 0; j < session.config().count(); ++j) {
+        auto staging = buffer(ctx, session.network(j).uploadStagingBytes(), true);
+        void* data = nullptr;
+        ensure(ctx.table().vkMapMemory(ctx.device(), staging.memory(), 0, VK_WHOLE_SIZE, 0, &data) ==
+                   VK_SUCCESS,
+               "Map failed");
+        device.submit([&](auto cmd) { session.recordUpload(cmd, cpu, j, {staging.slice(), data}); });
+        ctx.table().vkUnmapMemory(ctx.device(), staging.memory());
+    }
+}
 void quality(Headless& device, bool split, bool guided = false) {
     const auto& ctx = device.context();
     QualityConfig cfg;
@@ -45,16 +58,7 @@ void quality(Headless& device, bool split, bool guided = false) {
     for (uint i = 0; i < n; ++i)
         expected[i].litHDR = composite(g[i], ref[i]);
     VkQualitySession s(ctx, cfg, n, batch * 2);
-    s.beginFrame();
-    for (uint j = 0; j < cfg.count(); j++) {
-        auto staging = buffer(ctx, s.network(j).uploadStagingBytes(), true);
-        void* data = nullptr;
-        ensure(ctx.table().vkMapMemory(ctx.device(), staging.memory(), 0, VK_WHOLE_SIZE, 0, &data) ==
-                   VK_SUCCESS,
-               "Map failed");
-        device.submit([&](auto cmd) { s.recordUpload(cmd, cpu, j, {staging.slice(), data}); });
-        ctx.table().vkUnmapMemory(ctx.device(), staging.memory());
-    }
+    upload(device, s, cpu);
     auto surface = buffer(ctx, n * sizeof(QualitySurface), true);
     auto targets = buffer(ctx, batch * sizeof(QualitySample), true);
     auto hdr = buffer(ctx, n * sizeof(Pixel), true);
@@ -288,6 +292,23 @@ void quality(Headless& device, bool split, bool guided = false) {
         }
     };
     verifyBatch(batch + batch / 2);
+    // Examples of the former lighting are not replayed, and the surfaces stay known.
+    frame.lightingChange = 1.f;
+    verifyBatch(batch);
+    frame.lightingChange = 0.f;
+    // The predictions are not saved again before the model has followed.
+    verifyBatch(batch);
+    for (float invalid : {-.1f, 1.1f, std::numeric_limits<float>::quiet_NaN()}) {
+        frame.lightingChange = invalid;
+        bool refused = false;
+        try {
+            render();
+        } catch (const std::invalid_argument&) {
+            refused = true;
+        }
+        ensure(refused, "Invalid lighting change accepted");
+    }
+    frame.lightingChange = 0.f;
     s.resetHistory();
     verifyBatch(batch);
     std::cout << "camera replay: " << batch << " -> " << (batch + batch / 2) << " -> " << batch << std::endl;
@@ -320,6 +341,243 @@ void quality(Headless& device, bool split, bool guided = false) {
     s.resetHistory();
     verifyBatch(batch);
     std::cout << "training on " << batch << " of " << wide << " samples" << std::endl;
+}
+QualityConfig guidedConfig() {
+    QualityConfig cfg;
+    cfg.separate = cfg.guided = cfg.stableDiffuse = true;
+    cfg.base.emaDecay = .95f;
+    return cfg;
+}
+// A diffuse wall that fills the view, and its light for a lamp of power 1.
+struct Wall {
+    Extent size;
+    Vector<QualitySurface> surfaces;
+    Vector<float> light;
+    explicit Wall(Extent e) : size(e), surfaces(e.count()), light(e.count()) {
+        for (uint i = 0; i < e.count(); ++i) {
+            const float x = 1.9f * (float(i % e.width) / e.width - .5f),
+                        y = 1.9f * (float(i / e.width) / e.height - .5f);
+            auto& a = surfaces[i];
+            a.g.position = {x, y, 0};
+            a.g.depth = 1;
+            a.g.normal = a.g.view = {0, 0, 1};
+            a.g.roughness = .8f;
+            a.kd = {.5f, .5f, .5f};
+            a.f0 = {.04f, .04f, .04f};
+            a.material = a.instance = 1;
+            light[i] = .25f + .2f * std::sin(3 * x) * std::cos(2 * y);
+        }
+    }
+    // One path per pixel is as noisy as this: an exponential law.
+    QualitySample trace(uint pixel, float power, uint& seed) const {
+        seed = seed * 1664525u + 1013904223u;
+        const float v = -std::log((float(seed >> 8) + .5f) / 16777216.f) * power * light[pixel];
+        return {pixel, {{v, v, v}, {}, {}}};
+    }
+};
+// The lamp changes at once while the camera moves. The image must follow the
+// samples of the frame, not the examples and the samples of the former light.
+void lighting(Headless& device) {
+    const auto& ctx = device.context();
+    const auto cfg = guidedConfig();
+    const Wall wall({128, 128});
+    const uint n = wall.size.count(), points = 1024;
+    auto surface = buffer(ctx, n * sizeof(QualitySurface), true);
+    auto samples = buffer(ctx, points * sizeof(QualitySample), true);
+    auto direct = buffer(ctx, points * sizeof(Vec3), true);
+    auto hdr = buffer(ctx, n * sizeof(Pixel), true), rebuilt = buffer(ctx, n * sizeof(Pixel), true);
+    auto lobes = buffer(ctx, n * sizeof(Radiance), true);
+    check(surface.uploadHost(wall.surfaces.data(), surface.size()));
+    QualityFrame frame{wall.size,
+                       surface.slice(),
+                       samples.slice(),
+                       hdr.slice(),
+                       lobes.slice(),
+                       Resolution::Half,
+                       points,
+                       2,
+                       true,
+                       true};
+    frame.directDiffuse = direct.slice();
+    frame.reconstructed = rebuilt.slice();
+    frame.correction = points;
+    const QualityModel start(cfg);
+    for (float power : {4.f, .25f}) {
+        VkQualitySession s(ctx, cfg, n, points * 2);
+        upload(device, s, start);
+        uint seed = 7;
+        const int warm = 60;
+        for (int k = 0; k < warm + 15; ++k) {
+            const float now = k < warm ? 1.f : power;
+            Vector<QualitySample> traced(points);
+            Vector<Vec3> measured(points);
+            for (uint i = 0; i < points; ++i) {
+                seed = seed * 1664525u + 1013904223u;
+                traced[i] = wall.trace(i * (n / points) + (seed >> 8) % (n / points), now, seed);
+                measured[i] = traced[i].light.diffuse;
+            }
+            check(samples.uploadHost(traced.data(), samples.size()));
+            check(direct.uploadHost(measured.data(), direct.size()));
+            frame.lightingChange = k == warm ? 1.f : 0.f;
+            s.beginFrame();
+            device.submit([&](auto cmd) {
+                s.recordLighting(cmd, frame);
+                ctx.barrierToHost(cmd);
+            });
+            const int after = k - warm + 1;
+            if (after != 1 && after != 5 && after != 15)
+                continue;
+            std::cout << "light x" << power << " frame " << after << ":";
+            for (auto* image : {&hdr, &rebuilt}) {
+                const auto pixels = read<Pixel>(*image);
+                double level = 0, error = 0, truth = 0;
+                for (uint i = 0; i < n; ++i) {
+                    level += pixels[i].litHDR.y;
+                    error += std::abs(pixels[i].litHDR.y - now * wall.light[i]);
+                    truth += now * wall.light[i];
+                }
+                std::cout << (image == &hdr ? " raw" : ", reconstructed") << " level " << level / truth
+                          << " error " << error / truth;
+                ensure(std::abs(level / truth - 1) < .12 && error / truth < .2,
+                       "The image kept the former light");
+            }
+            std::cout << std::endl;
+        }
+    }
+}
+// Record and submit frames while the earlier ones still wait on the GPU: the
+// images must be those of frames that complete one after the other.
+Vector<Image> play(Headless& device, const Wall& wall, uint slots, bool hold) {
+    const auto& ctx = device.context();
+    const auto& api = ctx.table();
+    const auto cfg = guidedConfig();
+    const uint n = wall.size.count(), points = 256, frames = 12;
+    VkQualitySession s(ctx, cfg, n, points * 2, {}, slots);
+    ensure(s.frameSlots() == slots, "Frame slot count");
+    upload(device, s, QualityModel(cfg));
+    s.setProfiling(true);
+    auto surface = buffer(ctx, n * sizeof(QualitySurface), true);
+    check(surface.uploadHost(wall.surfaces.data(), surface.size()));
+    struct Shot {
+        vk::GpuBuffer samples, direct, hdr, lobes, rebuilt, picks;
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        VkFence fence = VK_NULL_HANDLE;
+    };
+    Vector<Shot> shots(frames);
+    uint seed = 11;
+    auto ok = [](VkResult r) { ensure(r == VK_SUCCESS, "Vulkan call failed"); };
+    for (uint k = 0; k < frames; ++k) {
+        auto& f = shots[k];
+        const uint traced = k % 3 == 2 ? n / 8 : points;
+        Vector<QualitySample> samples(traced);
+        Vector<Vec3> direct(traced);
+        for (uint i = 0; i < traced; ++i) {
+            samples[i] = wall.trace(uint(i * 7919ull % n), k < 7 ? 1.f : 3.f, seed);
+            direct[i] = samples[i].light.diffuse;
+        }
+        f.samples = buffer(ctx, traced * sizeof(QualitySample), true);
+        f.direct = buffer(ctx, traced * sizeof(Vec3), true);
+        f.hdr = buffer(ctx, n * sizeof(Pixel), true);
+        f.lobes = buffer(ctx, n * sizeof(Radiance), true);
+        f.rebuilt = buffer(ctx, n * sizeof(Pixel), true);
+        f.picks = buffer(ctx, points * 4, true);
+        check(f.samples.uploadHost(samples.data(), f.samples.size()));
+        check(f.direct.uploadHost(direct.data(), f.direct.size()));
+        VkCommandBufferAllocateInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        info.commandPool = device.host().commandPool();
+        info.commandBufferCount = 1;
+        ok(api.vkAllocateCommandBuffers(ctx.device(), &info, &f.cmd));
+        VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        ok(api.vkCreateFence(ctx.device(), &fence, nullptr, &f.fence));
+    }
+    auto ballast = buffer(ctx, hold ? 64u << 20 : 4u);
+    uint pending = 0, most = 0;
+    for (uint k = 0; k < frames; ++k) {
+        auto& f = shots[k];
+        const uint slot = k % slots;
+        s.beginFrame(slot);
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        ok(api.vkBeginCommandBuffer(f.cmd, &begin));
+        // The first frame of a group starts with work that outlasts the recording
+        // of the others, tens of milliseconds, so that they queue behind it.
+        for (uint fill = 0; hold && slot == 0 && fill < 400; ++fill) {
+            api.vkCmdFillBuffer(f.cmd, ballast.handle(), 0, VK_WHOLE_SIZE, fill);
+            ctx.barrierAllComputeTransfer(f.cmd);
+        }
+        s.recordSelect(f.cmd, wall.size, surface.slice(), f.picks.slice(), points, k, true);
+        QualityFrame frame{wall.size,
+                           surface.slice(),
+                           f.samples.slice(),
+                           f.hdr.slice(),
+                           f.lobes.slice(),
+                           Resolution::Half,
+                           points,
+                           2,
+                           true,
+                           k > 4};
+        frame.directDiffuse = f.direct.slice();
+        frame.reconstructed = f.rebuilt.slice();
+        // A few samples go to cells of 8 x 8 pixels. The next frame has cells of
+        // 4 x 4, whose larger buffers replace those that this one still reads.
+        frame.correction = k % 3 == 0 ? 40 : uint(f.samples.size() / sizeof(QualitySample));
+        frame.lightingChange = k == 7 ? 1.f : 0.f;
+        s.recordLighting(f.cmd, frame);
+        ctx.barrierToHost(f.cmd);
+        ok(api.vkEndCommandBuffer(f.cmd));
+        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &f.cmd;
+        ok(api.vkQueueSubmit(device.host().queue(), 1, &submit, f.fence));
+        ++pending;
+        if (hold && slot + 1 < slots && k + 1 < frames)
+            continue;
+        uint unfinished = 0;
+        for (uint j = k + 1 - pending; j <= k; ++j)
+            unfinished += api.vkGetFenceStatus(ctx.device(), shots[j].fence) == VK_NOT_READY;
+        most = std::max(most, unfinished);
+        for (uint j = k + 1 - pending; j <= k; ++j)
+            ok(api.vkWaitForFences(ctx.device(), 1, &shots[j].fence, VK_TRUE, 10'000'000'000ull));
+        pending = 0;
+    }
+    ensure(!hold || most == slots, "The frames did not overlap");
+    s.beginFrame(0);
+    const double spent = s.timings().total();
+    ensure(spent > 0 && spent < 1000, "GPU stage timings of a slot");
+    std::cout << slots << " slots, " << (hold ? most : 1u) << " frames in flight, " << spent << " ms"
+              << std::endl;
+    Vector<Image> images;
+    for (auto& f : shots) {
+        images.push_back(read<Pixel>(f.hdr));
+        images.push_back(read<Pixel>(f.rebuilt));
+        api.vkDestroyFence(ctx.device(), f.fence, nullptr);
+        api.vkFreeCommandBuffers(ctx.device(), device.host().commandPool(), 1, &f.cmd);
+    }
+    if (device.host().validationErrorCount())
+        throw std::runtime_error(device.host().lastValidationError());
+    return images;
+}
+void inFlight(Headless& device) {
+    const Wall wall({96, 64});
+    const auto serial = play(device, wall, 1, false), again = play(device, wall, 1, false);
+    const auto queued = play(device, wall, 3, true);
+    double noise = 0, worst = 0;
+    for (size_t i = 0; i < serial.size(); ++i) {
+        noise = std::max(noise, rmse(serial[i], again[i], false));
+        worst = std::max(worst, rmse(serial[i], queued[i], false));
+    }
+    std::cout << "difference between two serial runs " << noise << ", with the queued run " << worst
+              << std::endl;
+    // Two runs of the same training already differ in the last bits on a GPU.
+    ensure(noise < 2e-3 && worst < 2e-3, "Frames in flight changed the images");
+    VkQualitySession s(device.context(), guidedConfig(), 64, 64, {}, 2);
+    bool refused = false;
+    try {
+        s.beginFrame(2);
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    ensure(refused, "Invalid frame slot accepted");
 }
 // Compare the synthetic fixture or a complete 96 x 96 RayXel training view.
 void offline(Headless& device, const char* snapshot, const char* block, const char* boundsFile) {
@@ -362,18 +620,6 @@ void offline(Headless& device, const char* snapshot, const char* block, const ch
     frame.directDiffuse = measure.slice();
     auto hybrid = QualityModel::loadHybrid(snapshot, cfg);
     VkQualitySession session(ctx, hybrid.config(), n, n);
-    auto upload = [&](const QualityModel& cpu) {
-        session.beginFrame();
-        for (uint j = 0; j < cfg.count(); ++j) {
-            auto staging = buffer(ctx, session.network(j).uploadStagingBytes(), true);
-            void* data = nullptr;
-            ensure(ctx.table().vkMapMemory(ctx.device(), staging.memory(), 0, VK_WHOLE_SIZE, 0, &data) ==
-                       VK_SUCCESS,
-                   "Map failed");
-            device.submit([&](auto cmd) { session.recordUpload(cmd, cpu, j, {staging.slice(), data}); });
-            ctx.table().vkUnmapMemory(ctx.device(), staging.memory());
-        }
-    };
     auto render = [&]() {
         session.beginFrame();
         device.submit([&](auto cmd) {
@@ -383,7 +629,7 @@ void offline(Headless& device, const char* snapshot, const char* block, const ch
         return read<Pixel>(hdr);
     };
     auto fixed = QualityModel::load(snapshot, session.config());
-    upload(fixed);
+    upload(device, session, fixed);
     const auto expected = fixed.infer(g);
     const auto first = render();
     ensure(rmse(first, render(), false) == 0., "Frozen inference changed");
@@ -402,7 +648,7 @@ void offline(Headless& device, const char* snapshot, const char* block, const ch
     std::cout << "v5 Vulkan HDR max=" << peak << " mean=" << sum / (3 * n) << " max/(1+|ref|)=" << scaled
               << std::endl;
     ensure(scaled < .02, "Vulkan offline snapshot mismatch");
-    upload(hybrid);
+    upload(device, session, hybrid);
     ensure(rmse(first, render(), false) == 0., "Hybrid initialization changed");
     frame.points = n;
     auto changed = rmse(first, render(), false);
@@ -410,12 +656,19 @@ void offline(Headless& device, const char* snapshot, const char* block, const ch
     std::cout << "Hybrid step HDR RMSE vs frozen=" << changed << std::endl;
 }
 int main(int argc, char** argv) try {
-    ensure((argc == 2 || argc == 4 || argc == 5) && argv[1][0],
-           "Specify device filter [snapshot.cyndl train.bin [bounds.txt]]");
+    ensure(argc >= 2 && argc <= 5 && argv[1][0],
+           "Specify device filter [light | frames | snapshot.cyndl train.bin [bounds.txt]]");
     Headless device(argv[1]);
     std::cout << device.context().capabilities().deviceName << std::endl;
     if (argc >= 4) {
         offline(device, argv[2], argv[3], argc == 5 ? argv[4] : nullptr);
+        return 0;
+    }
+    if (argc == 3) {
+        const std::string part = argv[2];
+        ensure(part == "light" || part == "frames", "Unknown test");
+        part == "light" ? lighting(device) : inFlight(device);
+        std::cout << "OK" << std::endl;
         return 0;
     }
     quality(device, false);
