@@ -5,7 +5,7 @@ description: Compile the shaders and record work into host command buffers.
 section: Manual
 parent: overview
 order: 6
-revision: 2
+revision: 3
 ---
 
 ## Build the optional target {#build}
@@ -33,7 +33,7 @@ To keep several frames in flight, give their number as `frameSlots`, the last ar
 
 To measure the cost of each stage, call `setProfiling(true)`: `recordLighting` then wraps its passes in GPU timestamps, and `timings()` returns in milliseconds those of the last frame that used the slot, read by `beginFrame()`. The stages are `prepare`, `train`, `pack`, `infer`, `resolve`, `gather`, `filter`, `correct` and `residual`.
 
-To correct the image where the model has not learned yet, set `QualityFrame::correction` to the number of traced samples to use, taken from the start of `samples`. These are usually the training points of the frame. `recordLighting` compares them with the prediction and adds the difference to `hdr`, `reconstructed` and `screenOutput` where it exceeds the noise. `radiance` and training do not change. With `points = 0`, the correction also works on frozen weights. `correction` may exceed `points`: `recordSelect` accepts up to one point per pixel, training then takes its points all over these samples, one in `correction / points`, and `directDiffuse` holds one entry per sample.
+To correct the image where the model has not learned yet, set `QualityFrame::correction` to the number of traced samples to use, taken from the start of `samples`. These are usually the training points of the frame. `recordLighting` compares them with the prediction and adds the difference to `hdr`, `reconstructed` and `screenOutput` where it exceeds the noise. `radiance` and training do not change. With `points = 0`, the correction also works on frozen weights. Reflections and refraction are left as predicted on smooth surfaces, below a roughness of 0.1, and fully corrected from 0.3. `correction` may exceed `points`: `recordSelect` accepts up to one point per pixel, training then takes its points all over these samples, one in `correction / points`, and `directDiffuse` holds one entry per sample.
 
 ## Signal a change of lighting {#lighting-change}
 

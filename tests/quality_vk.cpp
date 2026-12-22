@@ -138,6 +138,37 @@ void quality(Headless& device, bool split, bool guided = false) {
                 ensure(dot(d, d) + dot(t, t) < 1e-12f, "Correction changed the radiance");
             }
         }
+        if (guided) {
+            // A predicted highlight that the samples do not find is taken away
+            // without turning its dark surroundings black.
+            auto lit = guides;
+            const auto bright = [](uint i) { return i % 49 >= 9 && i % 49 < 17; };
+            for (uint i = 0; i < n; ++i)
+                lit[i] = {bright(i) ? Vec3{100, 100, 100} : Vec3{.1f, .3f, .5f}, 1};
+            check(incident.uploadHost(lit.data(), incident.size()));
+            frame.correction = 0;
+            s.resetHistory();
+            render();
+            const auto high = read<Radiance>(r);
+            Vector<QualitySample> picked(n / 10);
+            for (uint i = 0; i < picked.size(); ++i) {
+                const uint k = uint(i * 7919ull % n);
+                picked[i] = {k, high[k]};
+                if (bright(k))
+                    picked[i].light.diffuse = high[k].diffuse * .01f;
+            }
+            check(dense.uploadHost(picked.data(), picked.size() * sizeof(QualitySample)));
+            frame.correction = uint(picked.size());
+            s.resetHistory();
+            const auto image = render();
+            float left = 1;
+            for (uint i = 0; i < n; ++i)
+                if (g[i].material == 1 && !bright(i))
+                    left = std::min(left, image[i].litHDR.y / composite(g[i], high[i]).y);
+            std::cout << "missed highlight: its surroundings keep at least " << left << " of their light" << std::endl;
+            ensure(left > .05f, "Correction subtracted a highlight from its surroundings");
+            check(incident.uploadHost(guides.data(), incident.size()));
+        }
         frame.samples = targets.slice();
         frame.correction = 0;
         s.resetHistory();

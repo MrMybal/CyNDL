@@ -32,6 +32,8 @@ struct QualityFrame {
     // directDiffuse holds one entry per sample. Samples spread over the image
     // are averaged in cells of 4x4 or 8x8 pixels, with 460 bytes of buffers for
     // each cell and 4 for each pixel. One per pixel are filtered per pixel.
+    // Reflections and refraction are left as predicted below a roughness of .1,
+    // where neighbours do not see the same thing, and fully corrected from .3.
     uint correction = 0;
     // How much the lighting changed since the last frame, from 0 to 1: the share
     // of what was measured before that no longer holds. Give 1 when a lamp is

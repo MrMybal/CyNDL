@@ -5,7 +5,7 @@ description: Compiler les shaders et enregistrer les passes dans les commandes d
 section: Manuel
 parent: overview
 order: 6
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Compiler la cible facultative {#build}
@@ -33,7 +33,7 @@ Pour garder plusieurs images en vol, indiquez leur nombre dans `frameSlots`, der
 
 Pour mesurer le coût de chaque étape, appelez `setProfiling(true)` : `recordLighting` entoure alors ses passes d’horodatages GPU, et `timings()` donne en millisecondes ceux de la dernière image qui a utilisé le slot, lus par `beginFrame()`. Les étapes sont `prepare`, `train`, `pack`, `infer`, `resolve`, `gather`, `filter`, `correct` et `residual`.
 
-Pour corriger l’image là où le modèle n’a pas encore appris, donnez à `QualityFrame::correction` le nombre d’échantillons tracés à utiliser, pris au début de `samples`. Ce sont en général les points d’apprentissage de l’image. `recordLighting` les compare à la prédiction et ajoute l’écart à `hdr`, `reconstructed` et `screenOutput` quand il dépasse le bruit. `radiance` et l’apprentissage ne changent pas. Avec `points = 0`, la correction fonctionne aussi sur des poids figés. `correction` peut dépasser `points` : `recordSelect` accepte jusqu’à un point par pixel, l’apprentissage prend alors ses points parmi tous ces échantillons, un sur `correction / points`, et `directDiffuse` contient une entrée par échantillon.
+Pour corriger l’image là où le modèle n’a pas encore appris, donnez à `QualityFrame::correction` le nombre d’échantillons tracés à utiliser, pris au début de `samples`. Ce sont en général les points d’apprentissage de l’image. `recordLighting` les compare à la prédiction et ajoute l’écart à `hdr`, `reconstructed` et `screenOutput` quand il dépasse le bruit. `radiance` et l’apprentissage ne changent pas. Avec `points = 0`, la correction fonctionne aussi sur des poids figés. Les reflets et la réfraction restent tels que prédits sur les surfaces lisses, sous une rugosité de 0,1, et sont entièrement corrigés à partir de 0,3. `correction` peut dépasser `points` : `recordSelect` accepte jusqu’à un point par pixel, l’apprentissage prend alors ses points parmi tous ces échantillons, un sur `correction / points`, et `directDiffuse` contient une entrée par échantillon.
 
 ## Signaler un changement de lumière {#lighting-change}
 

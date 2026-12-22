@@ -912,6 +912,10 @@ Radiance added(Radiance a,Radiance b,float s){
     Radiance o={a.diffuse+b.diffuse*s,a.specular+b.specular*s,a.transmitted+b.transmitted*s};
     return o;
 }
+Radiance raised(Radiance r){
+    Radiance o={max(r.diffuse,0.f),max(r.specular,0.f),max(r.transmitted,0.f)};
+    return o;
+}
 float3 lobeDot(Radiance a,Radiance b){
     return float3(dot(a.diffuse,b.diffuse),dot(a.specular,b.specular),dot(a.transmitted,b.transmitted));
 }
@@ -1046,8 +1050,9 @@ void QualityCollect(uint k:SV_DispatchThreadID){
         }
     means[k]=m;
     if(!usable){work[k]=packed(w);return;}
-    if(m.na>0.f){w.a=added(m.a,cache,-1.f);w.wa=m.na;}
-    if(m.nb>0.f){w.b=added(m.b,cache,-1.f);w.wb=m.nb;}
+    // A sample moved from a much brighter pixel can fall below black.
+    if(m.na>0.f){w.a=added(raised(m.a),cache,-1.f);w.wa=m.na;}
+    if(m.nb>0.f){w.b=added(raised(m.b),cache,-1.f);w.wb=m.nb;}
     w.low=cache;
     work[k]=packed(w);
 }
@@ -1078,8 +1083,11 @@ void QualitySmooth(uint k:SV_DispatchThreadID){
         float wa=e*tap.wa, wb=e*tap.wb;
         if(wa>0.f){sum.a=added(sum.a,tap.a,wa);sum.wa+=wa;}
         if(wb>0.f){sum.b=added(sum.b,tap.b,wb);sum.wb+=wb;}
-        sum.low=added(sum.low,tap.low,e);
-        wl+=e;
+        // The prediction is averaged with the weights of the samples, so that
+        // adding the correction gives their mean and never less than black. A
+        // highlight would otherwise be subtracted from its dark surroundings.
+        sum.low=added(sum.low,tap.low,wa+wb);
+        wl+=wa+wb;
     }
     if(sum.wa>0.f){o.a=scaled(sum.a,1.f/sum.wa);o.wa=sum.wa/norm;}
     if(sum.wb>0.f){o.b=scaled(sum.b,1.f/sum.wb);o.wb=sum.wb/norm;}
@@ -1117,6 +1125,9 @@ void QualityGate(uint k:SV_DispatchThreadID){
         if(first){
             if(work[id].wa<=0.f || work[id].wb<=0.f)continue;
             CellWork tap=unpacked(work[id]);
+            // A cell with hardly a sample would print its noise again on
+            // every cell a dilation away.
+            e*=tap.wa*tap.wb/(tap.wa+tap.wb);
             Radiance a=tap.a, b=tap.b, delta=added(a,b,-1.f);
             sum.signal+=e*lobeDot(a,b);
             sum.noise+=e*.25f*lobeDot(delta,delta);
@@ -1188,6 +1199,8 @@ void QualityCorrect(uint i:SV_DispatchThreadID){
         strength+=e[j]*strengths[j];
         weight+=e[j];
     }
+    // Neighbours on a smooth surface do not see the same thing.
+    strength.yz*=smoothstep(.1f,.3f,surface[i].g.roughness);
     if(weight<=1e-6f || !any(strength>0.f))return;
     strength/=weight;
     Radiance correction=(Radiance)0, low=(Radiance)0;

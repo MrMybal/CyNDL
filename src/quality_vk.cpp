@@ -444,10 +444,13 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
             p->run(cmd, p->smooth, cc, cells, {f.surface, p->keys.slice(), p->work[0].slice(), p->work[1].slice()});
             std::swap(p->work[0], p->work[1]);
         }
-        // The halves are compared over a region that starts where their filter stopped.
-        for (uint k = 0; k < gatePasses; ++k) {
-            cc.step = (side << 16) | (1u << (smoothPasses + k)) | (k == 0 ? 0x40000000u : 0u) |
-                      (k + 1 == gatePasses ? 0x80000000u : 0u);
+        // The halves are compared over a larger region than their filter. Cells
+        // with few samples differ from their neighbours: without the small steps
+        // first, each would leave a grid of copies.
+        const uint start = side == 1 ? smoothPasses : 0, stop = smoothPasses + gatePasses;
+        for (uint k = start; k < stop; ++k) {
+            cc.step = (side << 16) | (1u << k) | (k == start ? 0x40000000u : 0u) |
+                      (k + 1 == stop ? 0x80000000u : 0u);
             p->run(cmd, p->gate, cc, cells,
                    {f.surface, p->keys.slice(), p->work[0].slice(), p->stat[0].slice(), p->stat[1].slice(),
                     p->result.slice()});
