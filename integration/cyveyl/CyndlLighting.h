@@ -19,8 +19,10 @@ struct CyveylLightingOptions {
     Preset preset = Preset::Balanced;
     Resolution scale = Resolution::Half;
     uint maxPixels = 1920 * 1080; // a larger image starts the learning over
-    uint points = 4096, steps = 2;
-    uint correction = 4096; // traced samples that also correct the image, 0 for none
+    // Many points and one step: the noise of a few points stays in the weights and
+    // shows as blotches on smooth surfaces.
+    uint points = 32768, steps = 1;
+    uint correction = 32768; // traced samples that also correct the image, 0 for none
     uint bounces = 6;
     float maxIndirect = 64; // most light that one path may bring back after its first bounce
     uint seed = 42;

@@ -30,8 +30,9 @@ struct QualityFrame {
     // is not changed. With more of them than `points`, the training takes its
     // points all over these samples, one in correction / points, and
     // directDiffuse holds one entry per sample. Samples spread over the image
-    // are averaged in cells of 4x4 or 8x8 pixels, with 460 bytes of buffers for
-    // each cell and 4 for each pixel. One per pixel are filtered per pixel.
+    // are averaged in cells of 4x4 pixels, or 8x8 under one for 16 pixels, with
+    // 460 bytes of buffers for each cell and 4 for each pixel. One per pixel are
+    // filtered per pixel.
     // Reflections and refraction are left as predicted below a roughness of .1,
     // where neighbours do not see the same thing, and fully corrected from .3.
     uint correction = 0;

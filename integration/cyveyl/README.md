@@ -45,14 +45,14 @@ RTX 3090, 1920×1080, 512 paths per pixel for the reference, which therefore kee
 |---|---:|---:|---:|---:|
 | Hybrid + DDGI | 21.7 % | 22.8 dB | 0.79 | 12 ms |
 | Real-time path tracer (ReSTIR, SVGF) | 5.1 % | 29.2 dB | 0.96 | 24 ms |
-| CyNDL, 30 frames from an untrained network | 14.8 % | 25.8 dB | 0.97 | |
-| CyNDL, 600 frames | 7.3 % | 28.4 dB | 0.98 | 9 to 10 ms |
+| CyNDL, 30 frames from an untrained network | 10.5 % | 27.0 dB | 0.99 | |
+| CyNDL, 600 frames | 4.4 % | 29.2 dB | 0.98 | 10 ms |
 
-The time is that of the whole frame, 0.1 ms of it for Cyveyl's sky and motion vectors. With Cyveyl 2.5, which also computed its own lighting, the frame took 16 to 20 ms. GPU memory: 1.1 GB.
+The time is that of the whole frame, 0.1 ms of it for Cyveyl's sky and motion vectors. With Cyveyl 2.5, which also computed its own lighting, the frame took 16 to 20 ms. GPU memory: 1.2 GB.
 
 ## Limits
 
-- When a lamp is switched, the image follows from the first frame but stays blotchy for about half a second: 20 to 25 dB on frames 5 to 30, 25 to 26 dB after 120.
+- When a lamp is switched, the image follows from the first frame but stays blotchy for about half a second: 22 to 26.5 dB on frames 5 to 30, 26 to 27 dB after 120.
 - Reflections on nearly mirror-like surfaces are blurry.
 - Skin, translucent surfaces and vegetation have not been tried.
 - Stereo rendering keeps Cyveyl's lighting.

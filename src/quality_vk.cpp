@@ -419,10 +419,11 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
     }
     p->stamp(cmd);
     if (f.correction) {
-        // Cells gather the samples. With very few of them they are larger. With
-        // one per pixel they are the pixels, and more passes reach as far.
+        // Cells gather the samples. Under one for 16 pixels, cells of 4 hold too
+        // few of them to tell a change of light from noise on its first frames.
+        // With one per pixel they are the pixels, and more passes reach as far.
         const uint spacing = n / f.correction;
-        const uint side = spacing < 2 ? 1 : spacing < 128 ? 4 : 8;
+        const uint side = spacing < 2 ? 1 : spacing <= 16 ? 4 : 8;
         const uint smoothPasses = side == 1 ? 5 : 3;
         p->prepareCorrection(f.size, side);
         const uint cells = Impl::cellCount(f.size, side);

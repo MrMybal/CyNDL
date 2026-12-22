@@ -4,8 +4,8 @@
 //   cyndl-cyveyl still  [options]   from an untrained network to a still image
 //   cyndl-cyveyl light  [options]   the lamp is switched, then moves
 //   cyndl-cyveyl motion [options]   the camera and an object move
-// Options: --size 1920x1080  --paths 512  --out folder  --flight 1  --points 4096
-//          --correction 4096  --scale 1|2|4  --frames 600  --seed 42
+// Options: --size 1920x1080  --paths 512  --out folder  --flight 1  --points 32768
+//          --correction 32768  --scale 1|2|4  --frames 600  --seed 42
 //          --clamp 64
 //          --cyndl (skips Cyveyl's own modes)  --mode raster|forward|hybrid (under CyNDL)
 //          --glass cyndl|refraction|wboit (who draws the glass sphere)

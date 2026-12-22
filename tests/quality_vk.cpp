@@ -102,7 +102,7 @@ void quality(Headless& device, bool split, bool guided = false) {
             exact[i] = {i, lobes[i]};
             bright[i] = {i, {lobes[i].diffuse * 3.f, lobes[i].specular * 3.f, lobes[i].transmitted * 3.f}};
         }
-        // One sample per pixel, then one for three and for ten, which are gathered in cells.
+        // One sample per pixel, then fewer, gathered in cells of 4x4 and, for the last, 8x8 pixels.
         auto dense = buffer(ctx, n * sizeof(QualitySample), true);
         auto level = [&](const Image& image) {
             double sum = 0;
@@ -112,7 +112,7 @@ void quality(Headless& device, bool split, bool guided = false) {
             return sum;
         };
         frame.samples = dense.slice();
-        for (uint spacing : {1u, 3u, 10u}) {
+        for (uint spacing : {1u, 3u, 10u, 20u}) {
             // 7919 has no factor in common with the pixel count: unique pixels all over the image.
             Vector<QualitySample> picked(n / spacing);
             auto pick = [&](const Vector<QualitySample>& from) {

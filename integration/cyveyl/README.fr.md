@@ -45,14 +45,14 @@ RTX 3090, 1920×1080, 512 chemins par pixel pour la référence, qui garde donc 
 |---|---:|---:|---:|---:|
 | Hybrid + DDGI | 21,7 % | 22,8 dB | 0,79 | 12 ms |
 | Path tracer temps réel (ReSTIR, SVGF) | 5,1 % | 29,2 dB | 0,96 | 24 ms |
-| CyNDL, 30 images après un réseau vierge | 14,8 % | 25,8 dB | 0,97 | |
-| CyNDL, 600 images | 7,3 % | 28,4 dB | 0,98 | 9 à 10 ms |
+| CyNDL, 30 images après un réseau vierge | 10,5 % | 27,0 dB | 0,99 | |
+| CyNDL, 600 images | 4,4 % | 29,2 dB | 0,98 | 10 ms |
 
-Le temps est celui de l'image entière, dont 0,1 ms pour le ciel et les vecteurs de mouvement de Cyveyl. Avec Cyveyl 2.5, qui calculait aussi son propre éclairage, l'image prenait 16 à 20 ms. Mémoire GPU : 1,1 Go.
+Le temps est celui de l'image entière, dont 0,1 ms pour le ciel et les vecteurs de mouvement de Cyveyl. Avec Cyveyl 2.5, qui calculait aussi son propre éclairage, l'image prenait 16 à 20 ms. Mémoire GPU : 1,2 Go.
 
 ## Limites
 
-- Quand une lampe s'éteint ou s'allume, l'image suit dès la première image mais reste tachée environ une demi-seconde : 20 à 25 dB sur les images 5 à 30, 25 à 26 dB après 120.
+- Quand une lampe s'éteint ou s'allume, l'image suit dès la première image mais reste tachée environ une demi-seconde : 22 à 26,5 dB sur les images 5 à 30, 26 à 27 dB après 120.
 - Les reflets des surfaces presque miroir sont flous.
 - La peau, les surfaces translucides et la végétation n'ont pas été essayées.
 - Le rendu stéréo garde l'éclairage de Cyveyl.
