@@ -51,7 +51,7 @@ F   = F0 + (1 - F0) * (1 - saturate(dot(normal, view)))^5
 HDR = albedo * (1 - metallic) * diffuseIncident + F * specularRadiance + emissive
 ```
 
-Full, Half et Quarter divisent chaque axe par 1, 2 ou 4, en arrondissant vers le haut. Half et Quarter interpolent les quatre voisins de basse résolution. Les poids dépendent de la profondeur et de la normale, avec une pénalité supplémentaire de rugosité pour le spéculaire. La sortie `split` conserve les deux lobes avant remodulation. `Pixel::mirror` marque les pixels sous le seuil demandé. Le masque solaire optionnel attend les lobes du soleil direct sans occultation et une visibilité. Pour éviter une double occultation, entraîner ce cas avec le soleil direct sans ombre. La correction retranche uniquement la fraction occultée du soleil.
+Full, Half et Quarter divisent chaque axe par 1, 2 ou 4, en arrondissant vers le haut. Half et Quarter interpolent les quatre voisins de basse résolution. Les poids dépendent de la profondeur et de la normale, avec une pénalité supplémentaire de rugosité pour le spéculaire. Un pixel dont les quatre voisins sont dans le ciel est évalué lui-même (`thinPixels`), après ceux de l’image réduite. La sortie `split` conserve les deux lobes avant remodulation. `Pixel::mirror` marque les pixels sous le seuil demandé. Le masque solaire optionnel attend les lobes du soleil direct sans occultation et une visibilité. Pour éviter une double occultation, entraîner ce cas avec le soleil direct sans ombre. La correction retranche uniquement la fraction occultée du soleil.
 
 ## Intégration Vulkan
 

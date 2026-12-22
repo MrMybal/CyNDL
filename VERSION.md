@@ -11,6 +11,12 @@ This source tree declares version 0.3.0 in [CMake](CMakeLists.txt). It requires 
 - The guided Vulkan path supports temporal reconstruction, a reflection guide and optional GTAO and SSGI. The host provides all scene-specific samples, motion and optional probe estimates.
 - The Vulkan quality session accepts several frames in flight. The host signals a change of lighting to it, so that the correction by traced samples follows the new light.
 
+## Since 0.3.0
+
+These changes keep the version number, the snapshot format and the training data format.
+
+- At Half and Quarter, the classic path evaluates by itself each pixel that no low-resolution point can light. Cables and poles in front of the sky were black in places. `reconstruct` now expects these predictions after those of the reduced image, in the order of the new `thinPixels`. In Vulkan they count towards `VkOptions::maxInferBatchSize`: beyond it they stay black, as before. This costs 0.14 ms at 1080p on an RTX 3090.
+
 ## Limits
 
 Quality profiles require OnlineLive. Saved weights are for inference. They do not include optimizer state. Profiles and encodings must match on load. Screen effects can lose contributions outside the frame. The image comparison uses a fixed view and cannot establish stability in motion.

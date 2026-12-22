@@ -26,4 +26,4 @@ HDR = albedo * (1 - metallic) * diffuseIncident + F * specularRadiance + emissiv
 
 ## Choose inference resolution {#resolution}
 
-Start with `Resolution::Full`. Half and Quarter divide each axis by two or four, rounding up. Depth and normal differences restrict interpolation. Roughness also affects the specular weight. If a thin highlight disappears, inspect the full-resolution result before increasing network size.
+Start with `Resolution::Full`. Half and Quarter divide each axis by two or four, rounding up. Depth and normal differences restrict interpolation. Roughness also affects the specular weight. Pixels that no low-resolution point can light, as those of a cable in front of the sky, get a prediction of their own. In Vulkan they come on top of the reduced image: leave room for them in `VkOptions::maxInferBatchSize`, or they stay black. If a thin highlight disappears, inspect the full-resolution result before increasing network size.

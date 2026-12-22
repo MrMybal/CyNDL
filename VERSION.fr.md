@@ -11,6 +11,12 @@ Les sources déclarent la version 0.3.0 dans [CMake](CMakeLists.txt). Elles exig
 - Le profil Vulkan guidé accepte une reconstruction temporelle, un guide de réflexion et les options GTAO et SSGI. Le moteur fournit les échantillons de la scène, le mouvement et les estimations facultatives des sondes.
 - La session de qualité Vulkan accepte plusieurs images en vol. Le moteur lui signale un changement de lumière, pour que la correction par les échantillons tracés suive le nouvel éclairage.
 
+## Depuis la 0.3.0
+
+Ces changements gardent le numéro de version, le format des poids et celui des données d’entraînement.
+
+- En Half et Quarter, le chemin classique évalue séparément chaque pixel qu’aucun point de basse résolution ne peut éclairer. Les câbles et les poteaux devant le ciel étaient noirs par endroits. `reconstruct` attend maintenant ces prédictions après celles de l’image réduite, dans l’ordre de la nouvelle fonction `thinPixels`. En Vulkan, elles comptent dans `VkOptions::maxInferBatchSize` : au-delà, ces pixels restent noirs, comme avant. Cela coûte 0,14 ms en 1080p sur une RTX 3090.
+
 ## Limites
 
 Les profils de qualité exigent OnlineLive. Les poids sauvegardés servent à l’inférence. Ils ne contiennent pas l’état de l’optimiseur. Le profil et l’encodage doivent correspondre au chargement. Les effets en espace écran peuvent perdre des contributions hors champ. La comparaison d’images en vue fixe ne permet pas de juger la stabilité en mouvement.

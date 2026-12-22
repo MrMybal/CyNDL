@@ -26,4 +26,4 @@ HDR = albedo * (1 - metallic) * diffuseIncident + F * specularRadiance + emissiv
 
 ## Choisir la résolution d’inférence {#resolution}
 
-Commencez par `Resolution::Full`. Half et Quarter divisent chaque axe par deux ou quatre, avec arrondi supérieur. Les écarts de profondeur et de normale limitent l’interpolation. La rugosité influe aussi sur le poids spéculaire. Si un reflet fin disparaît, vérifiez le résultat à pleine résolution avant d’agrandir le réseau.
+Commencez par `Resolution::Full`. Half et Quarter divisent chaque axe par deux ou quatre, avec arrondi supérieur. Les écarts de profondeur et de normale limitent l’interpolation. La rugosité influe aussi sur le poids spéculaire. Les pixels qu’aucun point de basse résolution ne peut éclairer, comme ceux d’un câble devant le ciel, reçoivent leur propre prédiction. En Vulkan, ils s’ajoutent à l’image réduite : laissez-leur de la place dans `VkOptions::maxInferBatchSize`, sinon ils restent noirs. Si un reflet fin disparaît, vérifiez le résultat à pleine résolution avant d’agrandir le réseau.
