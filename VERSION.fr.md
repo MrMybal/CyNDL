@@ -16,6 +16,7 @@ Les sources déclarent la version 0.3.0 dans [CMake](CMakeLists.txt). Elles exig
 Ces changements gardent le numéro de version, le format des poids et celui des données d’entraînement.
 
 - En Half et Quarter, le chemin classique évalue séparément chaque pixel qu’aucun point de basse résolution ne peut éclairer. Les câbles et les poteaux devant le ciel étaient noirs par endroits. `reconstruct` attend maintenant ces prédictions après celles de l’image réduite, dans l’ordre de la nouvelle fonction `thinPixels`. En Vulkan, elles comptent dans `VkOptions::maxInferBatchSize` : au-delà, ces pixels restent noirs, comme avant. Cela coûte 0,14 ms en 1080p sur une RTX 3090.
+- La session Quality retrouve un objet mobile dans l’image précédente si l’hôte fournit le nouveau tampon `QualityFrame::displacement`, aussi en argument de `recordSelect`. Il est facultatif : sans lui, un objet qui se déplace de plus de deux pixels environ par image perd toujours son historique. Les surfaces fixes vues de façon rasante gardent maintenant le leur, 100 % au lieu de 9 % sur un sol de 15 à 40 m, sans rien changer dans l’hôte.
 
 ## Limites
 

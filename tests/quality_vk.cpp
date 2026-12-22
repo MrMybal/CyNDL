@@ -406,6 +406,139 @@ struct Wall {
         return {pixel, {{v, v, v}, {}, {}}};
     }
 };
+// The share of a surface that keeps its history, at 1080 lines with a field of view
+// of 60 degrees: an object that crosses the view, and a floor seen at a low angle
+// from a camera that moves forward.
+void history(Headless& device) {
+    const auto& ctx = device.context();
+    auto cfg = guidedConfig();
+    cfg.base.preset = Preset::Lite;
+    const Extent size{64, 1080};
+    const uint n = size.count();
+    const float focal = 540.f / std::tan(3.14159265f / 6);
+    VkQualitySession s(ctx, cfg, n, 64);
+    upload(device, s, QualityModel(cfg));
+    auto surface = buffer(ctx, n * sizeof(QualitySurface), true);
+    auto displacement = buffer(ctx, n * sizeof(Vec3), true);
+    auto hdr = buffer(ctx, n * sizeof(Pixel), true), rebuilt = buffer(ctx, n * sizeof(Pixel), true);
+    auto lobes = buffer(ctx, n * sizeof(Radiance), true);
+    auto picks = buffer(ctx, 64 * 4, true);
+    QualityFrame frame{size, surface.slice(), {}, hdr.slice(), lobes.slice(), Resolution::Full, 0};
+    frame.reconstructed = rebuilt.slice();
+    Vector<QualitySurface> g(n);
+    Vector<Vec3> moved(n);
+    // The network reads the coat and the history does not compare it: the
+    // prediction changes, and what remains of the last one shows.
+    const auto render = [&](float coat) {
+        for (auto& a : g)
+            a.coat = coat;
+        check(surface.uploadHost(g.data(), surface.size()));
+        check(displacement.uploadHost(moved.data(), displacement.size()));
+        s.beginFrame();
+        device.submit([&](auto cmd) {
+            s.recordSelect(cmd, size, surface.slice(), picks.slice(), 64, 1, true, frame.displacement);
+            s.recordLighting(cmd, frame);
+            ctx.barrierToHost(cmd);
+        });
+        return read<Pixel>(rebuilt);
+    };
+    // The same view in both frames, from a camera that advances by `eye`. Each
+    // surface is found `shift` pixels away in the last one.
+    const auto kept = [&](auto&& shift, Vec3 eye = {}) {
+        for (uint i = 0; i < n; ++i) {
+            const auto by = shift(i);
+            g[i].motionX = by.first / size.width;
+            g[i].motionY = by.second / size.height;
+        }
+        s.resetHistory();
+        const auto last = render(0);
+        for (auto& a : g)
+            a.g.position = a.g.position + eye;
+        const auto now = render(1);
+        s.resetHistory();
+        const auto fresh = render(1);
+        uint seen = 0, found = 0;
+        for (uint i = 0; i < n; ++i) {
+            const auto by = shift(i);
+            const float x = std::round(float(i % size.width) + by.first),
+                        y = std::round(float(i / size.width) + by.second);
+            if (g[i].g.depth <= 0 || x < 0 || y < 0 || x >= size.width || y >= size.height)
+                continue;
+            const uint from = uint(y) * size.width + uint(x);
+            if (g[from].g.depth <= 0)
+                continue;
+            const Vec3 change = last[from].litHDR - fresh[i].litHDR, rest = now[i].litHDR - fresh[i].litHDR;
+            ensure(dot(change, change) > 1e-8f, "The prediction did not change");
+            ++seen;
+            // Even a kept history weighs less when the surface moves fast.
+            found += dot(rest, change) > .1f * dot(change, change);
+        }
+        ensure(seen > n / 100, "Nothing to compare");
+        return double(found) / seen;
+    };
+    const auto ray = [&](uint i) {
+        return Vec3{(float(i % size.width) + .5f - size.width * .5f) / focal,
+                    (540.f - .5f - float(i / size.width)) / focal, 1};
+    };
+    for (auto& a : g) {
+        a.g.roughness = .8f;
+        a.kd = {.5f, .5f, .5f};
+        a.f0 = {.04f, .04f, .04f};
+        a.material = a.instance = 1;
+    }
+    double worst = 1, wrong = 0;
+    const std::pair<float, float> objects[] = {{2.f, .5f}, {2.f, 3.f},   {5.f, .5f},
+                                               {5.f, 1.f}, {10.f, 1.5f}, {10.f, 3.f}};
+    for (auto [distance, speed] : objects) {
+        const float step = speed / 60;
+        for (uint i = 0; i < n; ++i) {
+            g[i].g.position = ray(i) * distance;
+            g[i].g.depth = distance;
+            g[i].g.normal = {0, 0, -1};
+            g[i].g.view = normalize(ray(i) * -1.f);
+            moved[i] = {step, 0, 0};
+        }
+        const auto across = [&](uint) { return std::pair{-step / distance * focal, 0.f}; };
+        frame.displacement = displacement.slice();
+        const double with = kept(across);
+        frame.displacement = {};
+        const double without = kept(across);
+        // Another point of the object, with no motion to tell.
+        const double jump = [&] {
+            for (auto& m : moved)
+                m = {6 * distance / focal, 0, 0};
+            frame.displacement = displacement.slice();
+            return kept([](uint) { return std::pair{0.f, 0.f}; });
+        }();
+        std::cout << "object at " << distance << " m, " << speed << " m/s: history kept " << 100 * with
+                  << " %, without its displacement " << 100 * without << " %, for another point "
+                  << 100 * jump << " %" << std::endl;
+        worst = std::min(worst, with);
+        wrong = std::max(wrong, jump);
+    }
+    frame.displacement = {};
+    const float height = 1.7f, forward = .08f;
+    for (uint i = 0; i < n; ++i) {
+        const auto r = ray(i);
+        const float z = height / std::max(-r.y, 1e-6f);
+        g[i].g.position = r * z;
+        g[i].g.depth = z >= 15 && z <= 40 ? z : 0;
+        g[i].g.normal = {0, 1, 0};
+        g[i].g.view = normalize(r * -1.f);
+    }
+    // The camera advances over a floor that looks the same: seen from the last
+    // position, each point is a little further.
+    const double floor = kept(
+        [&](uint i) {
+            const auto r = ray(i);
+            const float z = height / std::max(-r.y, 1e-6f), scale = z / (z + forward) - 1;
+            return std::pair{r.x * focal * scale, -r.y * focal * scale};
+        },
+        {0, 0, forward});
+    std::cout << "floor from 15 to 40 m, camera at 4.8 m/s: history kept " << 100 * floor << " %" << std::endl;
+    ensure(worst > .95 && floor > .95, "A surface lost its history");
+    ensure(wrong == 0, "History of another point");
+}
 // The lamp changes at once while the camera moves. The image must follow the
 // samples of the frame, not the examples and the samples of the former light.
 void lighting(Headless& device) {
@@ -697,8 +830,8 @@ int main(int argc, char** argv) try {
     }
     if (argc == 3) {
         const std::string part = argv[2];
-        ensure(part == "light" || part == "frames", "Unknown test");
-        part == "light" ? lighting(device) : inFlight(device);
+        ensure(part == "light" || part == "frames" || part == "history", "Unknown test");
+        part == "light" ? lighting(device) : part == "frames" ? inFlight(device) : history(device);
         std::cout << "OK" << std::endl;
         return 0;
     }

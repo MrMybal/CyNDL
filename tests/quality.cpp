@@ -4,11 +4,39 @@
 #include <fstream>
 #include <iostream>
 using namespace cyndl;
+namespace {
+#include "shared.h"
+#include "quality.h"
+} // namespace
 void test(bool ok, const char* why) {
     if (!ok)
         throw std::runtime_error(why);
 }
+// Which surfaces the pixel nearest to their former place shows again, at 1080
+// lines with a field of view of 60 degrees.
+void samePlace() {
+    const float focal = 540.f / std::tan(3.14159265f / 6);
+    for (float distance : {2.f, 5.f, 10.f})
+        for (float speed : {.5f, 1.f, 1.5f, 3.f}) {
+            // An object that crosses the view. Its point is at x, was at x - step.
+            const float step = speed / 60, tolerance = 2.5f * distance / 1080;
+            const float pixels = std::round(step / distance * focal);
+            const Vec3 seen{-pixels * distance / focal, 0, 0}, view{0, 0, -1};
+            test(qSamePlace(Vec3{-step, 0, 0} - seen, view, view, tolerance), "Moved object not found again");
+            test(!qSamePlace(Vec3{-step, 0, 4 * tolerance} - seen, view, view, tolerance), "Another depth accepted");
+            test(!qSamePlace(Vec3{-step + 2 * tolerance, 0, 0} - seen, view, view, tolerance),
+                 "Another point accepted");
+        }
+    // A floor 1.7 m below a camera that moves forward by 8 cm.
+    for (uint row = 582; row < 646; ++row) {
+        const float z = 1.7f * focal / (float(row) + .5f - 540);
+        const float last = std::round(1.7f * focal / (z + .08f) - .5f) + .5f;
+        const Vec3 d{0, 0, z + .08f - 1.7f * focal / last};
+        test(qSamePlace(d, {0, 1, 0}, normalize({0, 1.7f, -z}), 2.5f * z / 1080), "Fixed floor not found again");
+    }
+}
 int main() try {
+    samePlace();
     {
         QualitySurface surface{};
         surface.g.depth = 1;

@@ -78,7 +78,7 @@ class CyveylLighting final : public cyveyl::renderer::IRenderExtension {
 
   private:
     enum Pass { Surface, Trace, Reference, Compose, PassCount };
-    enum Data { Surfaces, Picks, Samples, Direct, Raw, Lobes, Image, Truth, DataCount };
+    enum Data { Surfaces, Picks, Samples, Direct, Raw, Lobes, Image, Truth, Displacement, DataCount };
 
     cyveyl::Status prepare(Extent);
     cyveyl::Status createSession(uint pixels);

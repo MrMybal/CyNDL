@@ -107,13 +107,31 @@ uint anchor(uint i){
 uint hashPixel(uint v){
     v ^= v >> 16; v*=0x7feb352du; v ^= v >> 15; v*=0x846ca68bu;return v^(v>>16);
 }
-bool sameSurface(QualitySurface a,History h){
+#if defined(PASS_QualitySelect)
+[[vk::binding(3)]] StructuredBuffer<float3> displacement;
+#elif defined(PASS_QualityPrepare)
+[[vk::binding(8)]] StructuredBuffer<float3> displacement;
+#elif defined(PASS_QualityResolve)
+[[vk::binding(13)]] StructuredBuffer<float3> displacement;
+#elif defined(PASS_QualityCollect)
+[[vk::binding(9)]] StructuredBuffer<float3> displacement;
+#endif
+#if defined(PASS_QualitySelect) || defined(PASS_QualityPrepare) || defined(PASS_QualityResolve) || defined(PASS_QualityCollect)
+// Where the surface of pixel i was in the last frame. The host may give no
+// displacement: the buffer bound in its place holds no element.
+float3 formerPosition(uint i,float3 position){
+    uint n,stride;
+    displacement.GetDimensions(n,stride);
+    return i<n ? position-displacement[i] : position;
+}
+#endif
+// `former` is the position of a in the last frame.
+bool sameSurface(QualitySurface a,float3 former,History h){
     float2 params=q.guided!=0 ? float2(h.materialParams&65535u,h.materialParams>>16)/65535.f
                               : float2(asfloat(h.materialParams),asfloat(h.viewOrTransmission));
     float tolerance=max(.001f,2.5f*a.g.depth/float(q.height));
-    float3 d=a.g.position-h.position;
     return h.depth>0 && h.material==a.material && h.instance==a.instance &&
-           dot(d,d)<tolerance*tolerance && dot(h.normal,a.g.normal)>.96f &&
+           qSamePlace(former-h.position,a.g.normal,a.g.view,tolerance) && dot(h.normal,a.g.normal)>.96f &&
            abs(a.g.roughness-params.x)<.05f && abs(a.transmission-params.y)<.01f;
 }
 #if defined(PASS_QualityGather) || defined(PASS_QualityFilter)
@@ -181,8 +199,9 @@ bool reproject(uint i,QualitySurface a,out History h,out float3 diffuseHistory){
     if(any(nearest<0.f)||any(nearest>=float2(q.width,q.height)))return false;
     uint nearestId=uint(nearest.y)*q.width+uint(nearest.x);
     h=loadPast(nearestId);
+    float3 former=formerPosition(i,a.g.position);
     // A visible neighbour cannot resurrect a hidden centre.
-    if(!sameSurface(a,h))return false;
+    if(!sameSurface(a,former,h))return false;
 #if defined(PASS_QualityResolve) || defined(PASS_QualityPrepare)
     if(q.temporal!=0 && any(m!=0.f)){
         float2 base=floor(xy);
@@ -196,7 +215,7 @@ bool reproject(uint i,QualitySurface a,out History h,out float3 diffuseHistory){
             if(area<=0.f)continue;
             uint id=uint(uv.y)*q.width+uint(uv.x);
             History tap=loadPast(id);
-            if(!sameSurface(a,tap))continue;
+            if(!sameSurface(a,former,tap))continue;
 #if defined(PASS_QualityResolve)
             if(q.reuse!=0)diffuseHistory+=lastStats[id].diffuse*area;
 #endif
@@ -455,7 +474,7 @@ ReflectionGuide reflectionAt(uint i,QualitySurface a){
         SurfaceKey b=surfaceKey(anchorPixel);
         if(b.depth<=0 || a.material!=b.material || a.instance!=b.instance ||
            abs(a.g.roughness-b.roughness)>.035f || dot(a.g.normal,b.normal)<.998f ||
-           length(a.g.position-b.position)>5.f*a.g.depth/float(q.height))return none;
+           !qSamePlace(a.g.position-b.position,a.g.normal,a.g.view,5.f*a.g.depth/float(q.height)))return none;
     }
     return g;
 }
@@ -471,6 +490,7 @@ float virtualHistory(uint i,QualitySurface a,ReflectionGuide guide,out float3 li
     float2 base=floor(xy);
     float coverage=0.f;
     float pixelSize=a.g.depth/float(q.height);
+    float3 former=formerPosition(i,a.g.position);
     [unroll] for(uint j=0;j<4;j++){
         float2 uv=base+float2(j&1,j>>1);
         if(any(uv<0.f)||any(uv>=size))continue;
@@ -481,8 +501,8 @@ float virtualHistory(uint i,QualitySurface a,ReflectionGuide guide,out float3 li
            abs(float(params&65535u)/65535.f-a.g.roughness)>.04f ||
            (params>>16)>655u)continue;
         float2 w=1.f-abs(uv-xy);
-        float3 delta=past[id].position-a.g.position;
-        if(length(delta)>(4.f+5.f*length(offset))*pixelSize)continue;
+        float3 delta=past[id].position-former;
+        if(!qSamePlace(delta,a.g.normal,a.g.view,(4.f+5.f*length(offset))*pixelSize))continue;
         float weight=w.x*w.y*trackingWeight(guide.hitDistance,lastStats[id].hitDistance,a.g.roughness);
         weight*=planeWeight(delta,a.g.normal,pixelSize+.04f*length(delta));
         coverage+=weight;
@@ -1010,13 +1030,15 @@ void QualityCollect(uint k:SV_DispatchThreadID){
         // The means follow the surface. A cell of another surface gives nothing.
         float2 xy=(float2(centre%q.width,centre/q.width)+motion-float(side/2))/float(side);
         float2 base=floor(xy);
+        CellKey moved=key;
+        moved.position=formerPosition(centre,key.position);
         [unroll] for(uint j=0;j<4;++j){
             float2 uv=base+float2(j&1,j>>1);
             if(any(uv<0.f)||any(uv>=float2(cx,cy)))continue;
             float2 f=1.f-abs(uv-xy);
             uint id=uint(uv.y)*cx+uint(uv.x), pixel=cellAnchor(id);
             CellKey old={former[pixel].position,former[pixel].depth,former[pixel].normal,former[pixel].material};
-            float area=f.x*f.y*cellWeight(key,old);
+            float area=f.x*f.y*cellWeight(moved,old);
             if(area<=0.f)continue;
             float na=area*lastMeans[id].na, nb=area*lastMeans[id].nb;
             if(na>0.f){m.a=added(m.a,lastMeans[id].a,na);m.na+=na;}

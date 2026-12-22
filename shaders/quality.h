@@ -27,6 +27,13 @@ struct ReflectionGuide {
     float hitDistance, confidence;
 };
 #endif
+// Whether two points of a surface are the same seen from here, d apart. A pixel
+// of a floor seen at a low angle covers metres of it along the view, so within
+// the plane that direction does not count.
+bool qSamePlace(float3 d, float3 normal, float3 view, float tolerance) {
+    float3 side = d - view * dot(d, view);
+    return abs(dot(d, normal)) < tolerance && dot(side, side) < tolerance * tolerance;
+}
 float3 qFresnel(QualitySurface s) {
     float a = 1.f - saturate(dot(s.g.normal, s.g.view));
     return s.f0 + (rgb(1.f) - s.f0) * (a * a * a * a * a);

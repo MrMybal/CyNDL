@@ -15,8 +15,8 @@ namespace {
 struct FrameParams {
     u64 camera = 0, meshes = 0, instances = 0, clusters = 0, materials = 0, lights = 0, sky = 0;
     u64 rtMeshes = 0, rtInstances = 0;
-    u64 surfaces = 0, picks = 0, samples = 0, direct = 0, image = 0, reference = 0;
-    Vec3 eye;
+    u64 surfaces = 0, picks = 0, samples = 0, direct = 0, image = 0, reference = 0, displacement = 0;
+    Vec3 eye, advance;
     u32 width = 0, height = 0;
     u32 visibility = 0, tlas = 0, hdr = 0;
     u32 lightCount = 0, sampleCount = 0, bounces = 0, frame = 0;
@@ -25,7 +25,7 @@ struct FrameParams {
     u32 referenceStart = 0, referenceCount = 0;
     float maxIndirect = 0;
 };
-static_assert(offsetof(FrameParams, maxIndirect) == 15 * 8 + 16 * 4);
+static_assert(offsetof(FrameParams, maxIndirect) == 16 * 8 + 19 * 4);
 
 constexpr float metres = .01f;
 constexpr auto compute = rhi::PipelineStage::ComputeShader;
@@ -198,8 +198,10 @@ Status CyveylLighting::prepare(Extent size) {
     const uint n = std::max(size.count(), options_.maxPixels);
     const uint traced = std::max(options_.points, options_.correction);
     const u64 bytes[DataCount] = {n * u64(sizeof(QualitySurface)), traced * 4ull, traced * u64(sizeof(QualitySample)),
-                                  traced * 12ull, n * 16ull, n * u64(sizeof(Radiance)), n * 16ull, n * 16ull};
-    const char* names[DataCount] = {"Surfaces", "Picks", "Samples", "Direct", "Raw", "Lobes", "Image", "Reference"};
+                                  traced * 12ull, n * 16ull, n * u64(sizeof(Radiance)), n * 16ull, n * 16ull,
+                                  n * u64(sizeof(Vec3))};
+    const char* names[DataCount] = {"Surfaces", "Picks", "Samples", "Direct", "Raw",
+                                    "Lobes", "Image", "Reference", "Displacement"};
     for (uint i = 0; i < DataCount; ++i) {
         rhi::BufferDesc d{};
         d.size = bytes[i];
@@ -262,6 +264,10 @@ Status CyveylLighting::recordPasses(renderer::RenderStage stage, graph::RenderGr
     const auto& eye = bb.frameParams.cameraWorldPosition;
     const bool moving = frame_ && (std::memcmp(&view, &lastView_, sizeof(view)) != 0 || eye.x != lastEye_.x ||
                                    eye.y != lastEye_.y || eye.z != lastEye_.z);
+    Vec3 advance;
+    if (frame_)
+        advance = {float(eye.x - lastEye_.x) * metres, float(eye.y - lastEye_.y) * metres,
+                   float(eye.z - lastEye_.z) * metres};
     lastView_ = view;
     lastEye_ = eye;
     const bool cut = cut_ || bb.settings->resetAccumulation;
@@ -285,8 +291,10 @@ Status CyveylLighting::recordPasses(renderer::RenderStage stage, graph::RenderGr
     p.direct = address(Direct);
     p.image = address(Image);
     p.reference = address(Truth);
+    p.displacement = address(Displacement);
     p.eye = {float(eye.x - options_.origin.x) * metres, float(eye.y - options_.origin.y) * metres,
              float(eye.z - options_.origin.z) * metres};
+    p.advance = advance;
     p.width = size.width;
     p.height = size.height;
     p.tlas = bb.tlasBindlessIndex;
@@ -302,7 +310,8 @@ Status CyveylLighting::recordPasses(renderer::RenderStage stage, graph::RenderGr
 
     graph::RgBufferHandle data[DataCount];
     const char* names[DataCount] = {"CyndlSurfaces", "CyndlPicks", "CyndlSamples", "CyndlDirect",
-                                    "CyndlRaw", "CyndlLobes", "CyndlImage", "CyndlReference"};
+                                    "CyndlRaw", "CyndlLobes", "CyndlImage", "CyndlReference",
+                                    "CyndlDisplacement"};
     for (uint i = 0; i < DataCount; ++i) {
         const auto info = device_->bufferInfo(data_[i]).value();
         rhi::BufferDesc d{};
@@ -328,6 +337,7 @@ Status CyveylLighting::recordPasses(renderer::RenderStage stage, graph::RenderGr
             b.readSampledTexture(visibility, compute);
             b.readBuffer(clusters, compute, reads);
             b.writeBuffer(data[Surfaces], compute, writes);
+            b.writeBuffer(data[Displacement], compute, writes);
         },
         [=, this](const graph::RenderGraphContext& ctx, rhi::CommandList& cmd) mutable {
             p.clusters = device_->getBufferDeviceAddress(ctx.buffer(clusters));
@@ -352,6 +362,7 @@ Status CyveylLighting::recordPasses(renderer::RenderStage stage, graph::RenderGr
             "CyNDL_Select", rhi::QueueType::Graphics,
             [&](graph::PassBuilder& b) {
                 b.readBuffer(data[Surfaces], compute, reads);
+                b.readBuffer(data[Displacement], compute, reads);
                 b.writeBuffer(data[Picks], compute, writes);
             },
             [=, this, frame = frame_](const graph::NativePassContext& ctx) {
@@ -359,7 +370,7 @@ Status CyveylLighting::recordPasses(renderer::RenderStage stage, graph::RenderGr
                 if (cut) session_->resetHistory();
                 if (traced)
                     session_->recordSelect(interop::vulkanCommandBuffer(ctx.commandList), size, slice(Surfaces),
-                                           slice(Picks), traced, frame);
+                                           slice(Picks), traced, frame, true, slice(Displacement));
             });
         if (traced)
             rg.addPass(
@@ -385,10 +396,11 @@ Status CyveylLighting::recordPasses(renderer::RenderStage stage, graph::RenderGr
         f.cameraMoving = moving;
         f.correction = options_.correction ? traced : 0;
         f.lightingChange = change_;
+        f.displacement = slice(Displacement);
         rg.addNativePass(
             "CyNDL_Lighting", rhi::QueueType::Graphics,
             [&](graph::PassBuilder& b) {
-                for (auto d : {Surfaces, Samples, Direct}) b.readBuffer(data[d], compute, reads);
+                for (auto d : {Surfaces, Samples, Direct, Displacement}) b.readBuffer(data[d], compute, reads);
                 for (auto d : {Raw, Lobes, Image}) b.writeBuffer(data[d], compute, writes);
             },
             [=, this](const graph::NativePassContext& ctx) {

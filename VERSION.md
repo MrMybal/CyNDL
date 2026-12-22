@@ -16,6 +16,7 @@ This source tree declares version 0.3.0 in [CMake](CMakeLists.txt). It requires 
 These changes keep the version number, the snapshot format and the training data format.
 
 - At Half and Quarter, the classic path evaluates by itself each pixel that no low-resolution point can light. Cables and poles in front of the sky were black in places. `reconstruct` now expects these predictions after those of the reduced image, in the order of the new `thinPixels`. In Vulkan they count towards `VkOptions::maxInferBatchSize`: beyond it they stay black, as before. This costs 0.14 ms at 1080p on an RTX 3090.
+- The quality session finds a moving object again in the last frame if the host supplies the new `QualityFrame::displacement`, also an argument of `recordSelect`. It is optional: without it, an object that moves by more than about two pixels per frame still loses its history. Fixed surfaces seen at a low angle now keep theirs, 100 % instead of 9 % on a floor from 15 to 40 m, with nothing to change in the host.
 
 ## Limits
 

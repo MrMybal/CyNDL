@@ -16,7 +16,7 @@ The host owns the probe grid. Hiding surfaces behind the camera can still influe
 
 ## Reproject a moving highlight {#history}
 
-In `QualitySurface`, motion is previous UV minus current UV. For guided temporal reconstruction, supply a separate `QualityFrame::reconstructed` buffer. The optional `ReflectionGuide` adds the displacement of the reflected image relative to the primary surface motion. Use one 16-byte entry per 2 × 2 block, anchored at its top left and rounded up at the edges. Call `resetHistory()` on a cut or incompatible projection.
+In `QualitySurface`, motion is previous UV minus current UV. For objects that move, also supply `QualityFrame::displacement`: one Vec3 per pixel, the world position of the surface minus that of the same point in the last frame, zero where nothing moves. Pass it to `recordSelect` as well. Without it, an object that moves by more than about two pixels per frame starts again at each frame, and its noise is not smoothed. For guided temporal reconstruction, supply a separate `QualityFrame::reconstructed` buffer. The optional `ReflectionGuide` adds the displacement of the reflected image relative to the primary surface motion. Use one 16-byte entry per 2 × 2 block, anchored at its top left and rounded up at the edges. Call `resetHistory()` on a cut or incompatible projection.
 
 ## Compare screen effects {#screen}
 

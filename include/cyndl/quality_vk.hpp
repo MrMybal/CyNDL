@@ -44,6 +44,12 @@ struct QualityFrame {
     // The weights are kept and learn on: without a correction, the image follows
     // only as fast as they do.
     float lightingChange = 0.f;
+    // Needed for moving objects to keep their history. One Vec3 per pixel: the
+    // world position of its surface minus that of the same point of the object
+    // in the last frame, zero where nothing moves. The camera does not count.
+    // Without it every surface is taken as fixed, and an object that moves by
+    // more than about two pixels per frame starts again each time.
+    BufferSlice displacement{};
 };
 // GPU time of each stage of recordLighting, in milliseconds. train covers the
 // forward, gradient and backward passes of both networks.
@@ -75,8 +81,9 @@ class VkQualitySession {
     void resetHistory();
     void recordUpload(VkCommandBuffer, const QualityModel&, uint head, StagingRange);
     // points may exceed maxPoints, up to one per pixel, to trace samples for the correction.
+    // displacement: that of QualityFrame, for the same frame.
     void recordSelect(VkCommandBuffer, Extent, BufferSlice surface, BufferSlice indices, uint points,
-                      uint frame, bool mixed = true);
+                      uint frame, bool mixed = true, BufferSlice displacement = {});
     // points == 0 freezes weights. No tracing or training in that path.
     void recordLighting(VkCommandBuffer, const QualityFrame&);
     BufferSlice inferenceCount() const;

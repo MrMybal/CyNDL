@@ -119,11 +119,11 @@ struct VkQualitySession::Impl {
         indices = alloc(n, 4);
         count = alloc(1, 4);
         arena = take(vk::DescriptorArena::create(ctx, {frameSlots}));
-        select = cyndlKernel(ctx, dir, "QualitySelect", 3, sizeof(QParams));
-        prepare = cyndlKernel(ctx, dir, "QualityPrepare", 8, sizeof(QParams));
+        select = cyndlKernel(ctx, dir, "QualitySelect", 4, sizeof(QParams));
+        prepare = cyndlKernel(ctx, dir, "QualityPrepare", 9, sizeof(QParams));
         gradient = cyndlKernel(ctx, dir, "QualityGradient", 3, sizeof(QParams));
         pack = cyndlKernel(ctx, dir, "QualityPack", 4, sizeof(QParams));
-        resolve = cyndlKernel(ctx, dir, "QualityResolve", 13, sizeof(QParams));
+        resolve = cyndlKernel(ctx, dir, "QualityResolve", 14, sizeof(QParams));
         if (cfg.guided) {
             filter = cyndlKernel(ctx, dir, "QualityFilter", 7, sizeof(QParams));
             gather = cyndlKernel(ctx, dir, "QualityGather", 3, sizeof(QParams));
@@ -136,7 +136,7 @@ struct VkQualitySession::Impl {
     void prepareCorrection(Extent size, uint side) {
         if (!mark.valid()) {
             mark = cyndlKernel(ctx, shaders, "QualityMark", 3, sizeof(QParams));
-            collect = cyndlKernel(ctx, shaders, "QualityCollect", 9, sizeof(QParams));
+            collect = cyndlKernel(ctx, shaders, "QualityCollect", 10, sizeof(QParams));
             smooth = cyndlKernel(ctx, shaders, "QualitySmooth", 4, sizeof(QParams));
             gate = cyndlKernel(ctx, shaders, "QualityGate", 6, sizeof(QParams));
             correct = cyndlKernel(ctx, shaders, "QualityCorrect", 7, sizeof(QParams));
@@ -183,6 +183,13 @@ struct VkQualitySession::Impl {
         // Selection and lighting both decode the same history layout.
         pc.guided = uint(cfg.guided);
         return pc;
+    }
+    // Four bytes hold no Vec3: the shaders then take every surface as fixed.
+    BufferSlice displacement(BufferSlice given, uint n) {
+        if (!given.valid())
+            return count.slice();
+        validate(given, uint64_t(n) * sizeof(Vec3));
+        return given;
     }
     void run(VkCommandBuffer cmd, vk::ComputeKernel& kernel, QParams pc, uint n,
              std::initializer_list<BufferSlice> b) {
@@ -272,7 +279,7 @@ void VkQualitySession::recordUpload(VkCommandBuffer cmd, const QualityModel& mod
     resetHistory();
 }
 void VkQualitySession::recordSelect(VkCommandBuffer cmd, Extent e, BufferSlice g, BufferSlice dst, uint n,
-                                    uint frame, bool mixed) {
+                                    uint frame, bool mixed, BufferSlice displacement) {
     // More than the training batch can be selected, for the correction.
     need(n > 0 && n <= e.count(), "Invalid selection");
     auto pc = p->params(e, g, 0);
@@ -280,7 +287,7 @@ void VkQualitySession::recordSelect(VkCommandBuffer cmd, Extent e, BufferSlice g
     p->validate(dst, 4ull * n);
     pc.frame = frame + p->cfg.seed * 1664525u;
     pc.mixed = mixed;
-    p->run(cmd, p->select, pc, n, {g, p->prev.slice(), dst});
+    p->run(cmd, p->select, pc, n, {g, p->prev.slice(), dst, p->displacement(displacement, e.count())});
 }
 BufferSlice VkQualitySession::inferenceCount() const {
     return p->count.slice();
@@ -327,6 +334,7 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
     }
     if (pc.hasGuide)
         p->validate(f.indirectGuide, uint64_t(n) * sizeof(IndirectGuide));
+    const auto displacement = p->displacement(f.displacement, n);
     p->validate(f.hdr, uint64_t(n) * sizeof(Pixel));
     p->validate(f.radiance, uint64_t(n) * sizeof(Radiance));
     // The oldest examples go first. After a full change none remains, and the
@@ -362,7 +370,7 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
         pp.step = stride;
         p->run(cmd, p->prepare, pp, pc.batch,
                {f.surface, p->trainX.slice(), f.samples, p->labels[0].slice(), p->labels[1].slice(),
-                p->replay.slice(), p->prev.slice(), pc.guided ? f.directDiffuse : f.samples});
+                p->replay.slice(), p->prev.slice(), pc.guided ? f.directDiffuse : f.samples, displacement});
         p->cursor = (pc.cursor + pc.saveCount) % cacheSize;
         p->stored = std::min(cacheSize, p->stored + pc.saveCount);
     }
@@ -403,7 +411,7 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
             pc.track ? f.reflections : f.surface,
             pc.reconstruct ? p->statistics[0].slice() : f.surface,
             pc.reconstruct ? p->statistics[1].slice() : p->inputs.slice(),
-            pc.reconstruct ? f.reconstructed : p->inputs.slice()});
+            pc.reconstruct ? f.reconstructed : p->inputs.slice(), displacement});
     p->stamp(cmd);
     // Reuse the now-dead inference inputs as 20-byte half-resolution gathers.
     // The effect never enters the training residuals, replay or histories.
@@ -438,7 +446,7 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
         // prev is still the history of the last frame, and next that of this one.
         p->run(cmd, p->collect, cc, cells,
                {f.surface, p->prev.slice(), p->tags.slice(), f.samples, f.radiance, p->means[0].slice(),
-                p->means[1].slice(), p->keys.slice(), p->work[0].slice()});
+                p->means[1].slice(), p->keys.slice(), p->work[0].slice(), displacement});
         std::swap(p->means[0], p->means[1]);
         for (uint k = 0; k < smoothPasses; ++k) {
             cc.step = (side << 16) | (1u << k);

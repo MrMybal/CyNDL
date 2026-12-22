@@ -16,7 +16,7 @@ Le moteur gère la grille de sondes. Des surfaces situées derrière la caméra 
 
 ## Reprojeter un reflet en mouvement {#history}
 
-Dans `QualitySurface`, le mouvement vaut les UV précédents moins les UV courants. Pour la reconstruction temporelle guidée, fournissez un tampon `QualityFrame::reconstructed` distinct. Le `ReflectionGuide` facultatif ajoute le déplacement de l’image réfléchie par rapport à celui de la surface primaire. Utilisez une entrée de 16 octets par bloc de 2 × 2, ancrée en haut à gauche, avec arrondi supérieur aux bords. Appelez `resetHistory()` après une coupe ou un changement de projection incompatible.
+Dans `QualitySurface`, le mouvement vaut les UV précédents moins les UV courants. Pour les objets mobiles, fournissez aussi `QualityFrame::displacement` : un Vec3 par pixel, la position monde de la surface moins celle du même point à l’image précédente, et zéro là où rien ne bouge. Passez-le aussi à `recordSelect`. Sans lui, un objet qui se déplace de plus de deux pixels environ par image repart de zéro à chaque image, et son bruit n’est pas lissé. Pour la reconstruction temporelle guidée, fournissez un tampon `QualityFrame::reconstructed` distinct. Le `ReflectionGuide` facultatif ajoute le déplacement de l’image réfléchie par rapport à celui de la surface primaire. Utilisez une entrée de 16 octets par bloc de 2 × 2, ancrée en haut à gauche, avec arrondi supérieur aux bords. Appelez `resetHistory()` après une coupe ou un changement de projection incompatible.
 
 ## Comparer les effets en espace écran {#screen}
 

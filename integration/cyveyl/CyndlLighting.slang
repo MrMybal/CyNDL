@@ -34,7 +34,9 @@ struct FrameParams {
     float3* direct;
     Pixel* image;
     float4* reference;
-    float3 eye; // camera position in metres from the fixed origin
+    float3* displacement;
+    float3 eye;     // camera position in metres from the fixed origin
+    float3 advance; // of the camera since the last frame
     uint width, height;
     uint visibility, tlas, hdr;
     uint lightCount, sampleCount, bounces, frame;
@@ -64,6 +66,7 @@ void csCyndlSurface(uint3 tid : SV_DispatchThreadID) {
     uint raw = gSampledTexturesUint[NonUniformResourceIndex(p.visibility)].Load(int3(tid.xy, 0));
     if (raw == 0u) {
         p.surfaces[i] = emptySurface();
+        p.displacement[i] = float3(0.f);
         return;
     }
     GpuCameraData cam = p.camera[0];
@@ -106,6 +109,8 @@ void csCyndlSurface(uint3 tid : SV_DispatchThreadID) {
     a.motionX = motion.x;
     a.motionY = motion.y;
     p.surfaces[i] = a;
+    // Each position is relative to the camera of its own frame.
+    p.displacement[i] = (hit.posCamRel - hit.prevPosCamRel) * kMetresPerUnit + p.advance;
 }
 
 // As the transparency passes of Cyveyl choose their surfaces.
