@@ -635,6 +635,111 @@ void memory(Headless& device) {
               << std::endl;
     ensure(std::abs(drift) < .001 && most < .002f, "The history does not settle");
 }
+// One frame with values that are not finite, in the surfaces then in the samples.
+// Nothing of them may stay in the history, the examples or the weights.
+void finite(Headless& device) {
+    const auto& ctx = device.context();
+    auto cfg = guidedConfig();
+    cfg.base.preset = Preset::Lite;
+    const Wall wall({64, 64});
+    const uint n = wall.size.count(), points = 256;
+    const float bad = std::numeric_limits<float>::quiet_NaN();
+    auto surface = buffer(ctx, n * sizeof(QualitySurface), true);
+    auto samples = buffer(ctx, points * sizeof(QualitySample), true);
+    auto direct = buffer(ctx, points * sizeof(Vec3), true);
+    auto hdr = buffer(ctx, n * sizeof(Pixel), true), rebuilt = buffer(ctx, n * sizeof(Pixel), true);
+    auto lobes = buffer(ctx, n * sizeof(Radiance), true);
+    QualityFrame frame{wall.size,     surface.slice(), samples.slice(), hdr.slice(),
+                       lobes.slice(), Resolution::Half, 0};
+    frame.reconstructed = rebuilt.slice();
+    // The view slides by a third of a pixel: each pixel blends four of the last frame.
+    auto clean = wall.surfaces;
+    for (auto& a : clean)
+        a.motionX = .33f / wall.size.width;
+    auto broken = clean;
+    using Field = float& (*)(QualitySurface&);
+    const std::pair<const char*, Field> fields[] = {
+        {"kd", [](auto& a) -> float& { return a.kd.x; }},
+        {"f0", [](auto& a) -> float& { return a.f0.y; }},
+        {"ior", [](auto& a) -> float& { return a.ior; }},
+        {"coat", [](auto& a) -> float& { return a.coat; }},
+        {"subsurface", [](auto& a) -> float& { return a.subsurface; }},
+        {"metallic", [](auto& a) -> float& { return a.g.metallic; }},
+        {"roughness", [](auto& a) -> float& { return a.g.roughness; }},
+        {"position", [](auto& a) -> float& { return a.g.position.z; }},
+        {"normal", [](auto& a) -> float& { return a.g.normal.x; }},
+        {"view", [](auto& a) -> float& { return a.g.view.y; }}};
+    const auto place = [](uint k) { return (8 + k / 4 * 16) * 64 + 8 + k % 4 * 16; };
+    for (uint k = 0; k < std::size(fields); ++k)
+        fields[k].second(broken[place(k)]) = bad;
+    const auto render = [&](VkQualitySession& s, const Vector<QualitySurface>& g) {
+        check(surface.uploadHost(g.data(), surface.size()));
+        s.beginFrame();
+        device.submit([&](auto cmd) {
+            s.recordLighting(cmd, frame);
+            ctx.barrierToHost(cmd);
+        });
+        return std::pair{read<Pixel>(hdr), read<Pixel>(rebuilt)};
+    };
+    VkQualitySession s(ctx, cfg, n, points * 2);
+    upload(device, s, QualityModel(cfg));
+    render(s, clean);
+    const auto want = render(s, clean);
+    const auto wrong = render(s, broken);
+    ensure(!std::isfinite(wrong.first[place(0)].litHDR.x), "The broken surface was not seen");
+    for (int k = 0; k < 3; ++k)
+        render(s, clean);
+    const auto got = render(s, clean);
+    bool healed = true;
+    for (uint k = 0; k < std::size(fields); ++k) {
+        float worst = 0;
+        for (int y = -6; y <= 6; ++y)
+            for (int x = -6; x <= 6; ++x) {
+                const uint i = uint(int(place(k)) + y * 64 + x);
+                for (auto [a, b] : {std::pair{got.first[i], want.first[i]}, {got.second[i], want.second[i]}}) {
+                    const float d = std::abs(a.litHDR.y / b.litHDR.y - 1);
+                    worst = std::max(worst, std::isfinite(d) ? d : 1e9f);
+                }
+            }
+        std::cout << fields[k].first << " not finite: four frames later, " << 100 * worst << " % off" << std::endl;
+        healed &= worst < .01f;
+    }
+    // The same in the samples, once the session saves examples and replays them.
+    uint seed = 5;
+    frame.points = points;
+    frame.directDiffuse = direct.slice();
+    frame.cameraMoving = true;
+    for (int k = 0; k < 90; ++k) {
+        Vector<QualitySample> traced(points);
+        Vector<Vec3> measured(points);
+        for (uint i = 0; i < points; ++i) {
+            traced[i] = wall.trace(uint((i + 37 * k) * 7919ull % n), 1, seed);
+            measured[i] = traced[i].light.diffuse;
+        }
+        if (k == 30) {
+            for (uint i = 0; i < std::size(fields); ++i)
+                traced[i].pixel = place(i);
+            for (uint i = 20; i < 60; ++i)
+                (i % 3 == 0 ? traced[i].light.diffuse.x : i % 3 == 1 ? traced[i].light.specular.y : measured[i].z) = bad;
+        }
+        check(samples.uploadHost(traced.data(), samples.size()));
+        check(direct.uploadHost(measured.data(), direct.size()));
+        render(s, k == 30 ? broken : clean);
+    }
+    uint skipped = 0;
+    for (uint j = 0; j < cfg.count(); ++j)
+        skipped += take(s.network(j).readTrainState(device.host().queue(), device.host().commandPool())).skippedSteps;
+    double level = 0, truth = 0;
+    const auto last = read<Pixel>(rebuilt);
+    for (uint i = 0; i < n; ++i) {
+        level += last[i].litHDR.y;
+        truth += wall.light[i];
+    }
+    std::cout << "after samples that are not finite: " << skipped << " training steps lost, level " << level / truth
+              << std::endl;
+    ensure(healed, "A value that is not finite stayed in the history");
+    ensure(!skipped && std::abs(level / truth - 1) < .15, "A value that is not finite stopped the training");
+}
 // The lamp changes at once while the camera moves. The image must follow the
 // samples of the frame, not the examples and the samples of the former light.
 void lighting(Headless& device) {
@@ -917,7 +1022,7 @@ void offline(Headless& device, const char* snapshot, const char* block, const ch
 }
 int main(int argc, char** argv) try {
     ensure(argc >= 2 && argc <= 5 && argv[1][0],
-           "Specify device filter [light | frames | history | memory | snapshot.cyndl train.bin [bounds.txt]]");
+           "Specify device filter [light | frames | history | memory | finite | snapshot.cyndl train.bin [bounds.txt]]");
     Headless device(argv[1]);
     std::cout << device.context().capabilities().deviceName << std::endl;
     if (argc >= 4) {
@@ -927,7 +1032,7 @@ int main(int argc, char** argv) try {
     if (argc == 3) {
         const std::string part = argv[2];
         const std::pair<std::string_view, void (*)(Headless&)> parts[] = {
-            {"light", lighting}, {"frames", inFlight}, {"history", history}, {"memory", memory}};
+            {"light", lighting}, {"frames", inFlight}, {"history", history}, {"memory", memory}, {"finite", finite}};
         const auto* found = std::ranges::find(parts, part, [](const auto& p) { return p.first; });
         ensure(found != std::end(parts), "Unknown test");
         found->second(device);

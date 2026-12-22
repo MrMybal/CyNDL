@@ -28,6 +28,12 @@ float2 surfaceParams(uint v){return float2(v&65535u,v>>16)/65535.f;}
 uint3 settled(float3 v,float3 last,float3 now){
     return uint3(qSettled(v.x,last.x,now.x),qSettled(v.y,last.y,now.y),qSettled(v.z,last.z,now.z));
 }
+// A value of the host that is not finite costs the frame it comes with. Without
+// these tests it would stay in the history, the examples or the weights: every
+// blend with it gives the same again, and max or min may keep either operand.
+// A sum tells for all its terms, at the price of one test.
+bool finite(float3 v){return isfinite(v.x+v.y+v.z);}
+bool finite(Radiance r){return finite(r.diffuse+r.specular+r.transmitted);}
 // What a pixel keeps of the last frame.
 struct Kept {
     float3 normal,view;
@@ -295,9 +301,12 @@ void packQuality(uint i,QualitySurface a){
     uint j=i*15;
     float3 p=unitBox(a.g.position,q.bounds,q.contract!=0);
     float3 d=lightingDirection(a.g,q.direction);
-    [unroll] for(uint k=0;k<3;++k){inputs[j+k]=p[k];inputs[j+3+k]=d[k];inputs[j+6+k]=a.g.normal[k];}
-    inputs[j+9]=saturate(a.g.roughness);inputs[j+10]=saturate(a.g.metallic);
-    inputs[j+11]=a.ior*.5f;inputs[j+12]=a.transmission;inputs[j+13]=a.coat;inputs[j+14]=a.subsurface;
+    float3 n=a.g.normal, m=float3(saturate(a.g.roughness),saturate(a.g.metallic),a.ior*.5f);
+    float3 o=float3(a.transmission,a.coat,a.subsurface);
+    if(!finite(p+d+n+m+o))p=d=n=m=o=float3(0.f);
+    [unroll] for(uint k=0;k<3;++k){
+        inputs[j+k]=p[k];inputs[j+3+k]=d[k];inputs[j+6+k]=n[k];inputs[j+9+k]=m[k];inputs[j+12+k]=o[k];
+    }
 }
 #if defined(PASS_QualityPrepare)
 [[vk::binding(2)]] StructuredBuffer<QualitySample> samples;
@@ -335,13 +344,15 @@ void QualityPrepare(uint i:SV_DispatchThreadID){
         t=qLabels(a,sample.light,q.logged!=0);
         if(q.guided!=0 && a.g.depth>0)
             indirect=qSeparateDiffuse(a,sample.light.diffuse,directDiffuse[source],q.logged!=0,t);
+        if(!finite(t) || !finite(indirect))
+            t.diffuse=t.specular=t.transmitted=indirect=rgb(-1.f);
         uint bucket;
         if(saveSlot(i,bucket)){
             uint dst=((q.cursor+bucket)&65535u)*24u;
             Kept h;
             bool valid=reproject(min(sample.pixel,q.width*q.height-1),a,h);
             Radiance anchorLight=qLabels(a,qModulate(a,h.lighting),q.logged!=0);
-            if(!valid)
+            if(!valid || !finite(anchorLight))
                 anchorLight.diffuse=anchorLight.specular=anchorLight.transmitted=rgb(-1.f);
             // A glint at a different view angle is not a training target.
             if(q.guided!=0 && valid){
@@ -651,9 +662,19 @@ void QualityResolve(uint i:SV_DispatchThreadID){
         r.transmitted=lerp(r.transmitted,prev.lighting.transmitted,through);
         before=prev.lighting;
     }
+    // The weights of the blends read the surface as well: go back to the prediction.
+    if(!finite(r)){
+        r=now;
+        if(!finite(r))r=(Radiance)0;
+    }
+    if(!finite(stats.diffuse+float3(stats.means+stats.variance,0.f))){
+        stats.diffuse=finite(diffuseNow)?diffuseNow:r.diffuse;
+        stats.means=float2(logLuma(stats.diffuse),logLuma(r.specular));
+        stats.variance=0;
+    }
     History h=(History)0;
     h.normal=kNoSurface;
-    if(a.g.depth>0){
+    if(a.g.depth>0 && finite(a.g.position+a.g.normal+a.g.view)){
         uint2 params=uint2(saturate(float2(a.g.roughness,a.transmission))*65535.f+.5f);
         h.position=a.g.position;
         h.normal=qPackUnit(a.g.normal);
@@ -910,7 +931,8 @@ void QualityResidual(uint i:SV_DispatchThreadID){
     QualitySample s=samples[i];
     if(s.pixel>=q.width*q.height)return;
     float3 e=log2(1.f+positive(qSum(s.light)))-log2(1.f+positive(qSum(predicted[s.pixel])));
-    updated[s.pixel].light[4]=(updated[s.pixel].light[4]&65535u)|(qHalf(length(e))<<16);
+    float error=length(e);
+    if(isfinite(error))updated[s.pixel].light[4]=(updated[s.pixel].light[4]&65535u)|(qHalf(error)<<16);
 }
 #endif
 #if defined(PASS_QualityMark) || defined(PASS_QualityCollect) || defined(PASS_QualitySmooth) || defined(PASS_QualityGate) || defined(PASS_QualityCorrect)
@@ -991,9 +1013,6 @@ Radiance raised(Radiance r){
 }
 float3 lobeDot(Radiance a,Radiance b){
     return float3(dot(a.diffuse,b.diffuse),dot(a.specular,b.specular),dot(a.transmitted,b.transmitted));
-}
-bool finite(Radiance r){
-    return all(isfinite(r.diffuse)) && all(isfinite(r.specular)) && all(isfinite(r.transmitted));
 }
 Radiance demodulated(QualitySurface s,Radiance light){
     Radiance r={light.diffuse/qDivisor(s.kd),light.specular/qDivisor(qFresnel(s)),light.transmitted/qDivisor(s.kt)};
