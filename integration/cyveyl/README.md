@@ -48,7 +48,7 @@ RTX 3090, 1920×1080, 512 paths per pixel for the reference, which therefore kee
 | CyNDL, 30 frames from an untrained network | 10.5 % | 27.0 dB | 0.99 | |
 | CyNDL, 600 frames | 4.4 % | 29.2 dB | 0.98 | 10 ms |
 
-The time is that of the whole frame, 0.1 ms of it for Cyveyl's sky and motion vectors. With Cyveyl 2.5, which also computed its own lighting, the frame took 16 to 20 ms. GPU memory: 1.2 GB.
+The time is that of the whole frame, 0.1 ms of it for Cyveyl's sky and motion vectors. With Cyveyl 2.5, which also computed its own lighting, the frame took 16 to 20 ms. GPU memory: 1.0 GB.
 
 ## Limits
 

@@ -66,6 +66,10 @@ struct QualityTimings {
 // With more, a buffer the host writes for a frame needs one copy per slot.
 // Selection and training must use the same per-pixel surfaces in the same frame.
 // Destroy the session only once its last frame has completed.
+// Memory, besides the networks: 172 bytes per pixel of maxPixels at Half with
+// guided weights, 240 at Full. The first recordLighting allocates the share that
+// depends on the resolution, up to 108 of them, and later ones enlarge it if the
+// scene needs more predictions. It does not shrink.
 class VkQualitySession {
   public:
     VkQualitySession(const vk::VkContext&, const QualityConfig&, uint maxPixels, uint maxPoints,
@@ -86,6 +90,7 @@ class VkQualitySession {
                       uint frame, bool mixed = true, BufferSlice displacement = {});
     // points == 0 freezes weights. No tracing or training in that path.
     void recordLighting(VkCommandBuffer, const QualityFrame&);
+    // The predictions the last frame asked for, as one uint.
     BufferSlice inferenceCount() const;
     // Optional timestamps around the stages of recordLighting. beginFrame reads
     // those of the frame that last used the slot, so timings() lags behind by

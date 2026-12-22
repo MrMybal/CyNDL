@@ -539,6 +539,102 @@ void history(Headless& device) {
     ensure(worst > .95 && floor > .95, "A surface lost its history");
     ensure(wrong == 0, "History of another point");
 }
+// The buffers of a session follow what its frames evaluate, and what they keep
+// between two frames is precise enough to settle on the prediction.
+void memory(Headless& device) {
+    const auto& ctx = device.context();
+    auto cfg = guidedConfig();
+    cfg.base.preset = Preset::Lite;
+    const QualityModel model(cfg);
+    const auto frame = [&](VkQualitySession& s, const QualityFrame& f) {
+        s.beginFrame();
+        device.submit([&](auto cmd) {
+            s.recordLighting(cmd, f);
+            ctx.barrierToHost(cmd);
+        });
+    };
+    struct Outputs {
+        vk::GpuBuffer surface, hdr, lobes, rebuilt;
+        Outputs(const vk::VkContext& c, const Vector<QualitySurface>& g)
+            : surface(buffer(c, g.size() * sizeof(QualitySurface), true)),
+              hdr(buffer(c, g.size() * sizeof(Pixel), true)), lobes(buffer(c, g.size() * sizeof(Radiance), true)),
+              rebuilt(buffer(c, g.size() * sizeof(Pixel), true)) {
+            check(surface.uploadHost(g.data(), surface.size()));
+        }
+        QualityFrame at(Extent size, Resolution scale) const {
+            QualityFrame f{size, surface.slice(), {}, hdr.slice(), lobes.slice(), scale, 0};
+            f.reconstructed = rebuilt.slice();
+            return f;
+        }
+    };
+    for (auto [scale, most] : {std::pair{Resolution::Full, 245}, {Resolution::Half, 180}, {Resolution::Quarter, 160}}) {
+        double bytes[2];
+        const Extent sizes[2] = {{512, 512}, {1024, 512}};
+        for (uint k = 0; k < 2; ++k) {
+            const Wall wall(sizes[k]);
+            VkQualitySession s(ctx, cfg, sizes[k].count(), 64);
+            upload(device, s, model);
+            const Outputs out(ctx, wall.surfaces);
+            frame(s, out.at(sizes[k], scale));
+            bytes[k] = double(s.deviceBytes());
+        }
+        const double each = (bytes[1] - bytes[0]) / (sizes[1].count() - sizes[0].count());
+        std::cout << "memory at 1/" << uint(scale) << ": " << each << " bytes per pixel" << std::endl;
+        ensure(each < most, "The session takes too much memory");
+    }
+    // Every pixel is of another material than its neighbours: at Half, all of them
+    // need their own prediction, more than the first frame has room for.
+    const Extent size{512, 256};
+    const uint n = size.count();
+    Wall wall(size);
+    for (uint i = 0; i < n; ++i)
+        wall.surfaces[i].material = i % 3 + (i / size.width) % 3 * 3;
+    const Outputs out(ctx, wall.surfaces);
+    VkQualitySession s(ctx, cfg, n, 64);
+    upload(device, s, model);
+    auto f = out.at(size, Resolution::Full);
+    f.temporal = false;
+    f.reconstructed = {};
+    frame(s, f);
+    const auto full = read<Pixel>(out.hdr);
+    VkQualitySession half(ctx, cfg, n, 64);
+    upload(device, half, model);
+    f.scale = Resolution::Half;
+    frame(half, f);
+    const auto first = read<Pixel>(out.hdr);
+    frame(half, f);
+    const auto second = read<Pixel>(out.hdr);
+    float worst = 1;
+    for (uint i = 0; i < n; ++i)
+        worst = std::min(worst, first[i].litHDR.y / full[i].litHDR.y);
+    std::cout << "a prediction for each pixel: first frame at least " << worst << " of the light, then error "
+              << rmse(second, full, false) << std::endl;
+    ensure(worst > .5f && rmse(second, full, false) < 1e-5, "Pixels beyond the inference buffers");
+    // The coat changes the prediction. What was kept of the former one must go.
+    const Wall plain(size);
+    auto coated = plain.surfaces;
+    for (auto& a : coated)
+        a.coat = 1;
+    const Outputs before(ctx, plain.surfaces), after(ctx, coated);
+    half.resetHistory();
+    frame(half, before.at(size, Resolution::Half));
+    for (uint k = 0; k < 200; ++k)
+        frame(half, after.at(size, Resolution::Half));
+    const auto settled = read<Pixel>(after.rebuilt);
+    half.resetHistory();
+    frame(half, after.at(size, Resolution::Half));
+    const auto fresh = read<Pixel>(after.rebuilt);
+    double drift = 0;
+    float most = 0;
+    for (uint i = 0; i < n; ++i) {
+        const float d = settled[i].litHDR.y / fresh[i].litHDR.y - 1;
+        drift += d / n;
+        most = std::max(most, std::abs(d));
+    }
+    std::cout << "after 200 frames, " << 100 * drift << " % from the prediction, at most " << 100 * most << " %"
+              << std::endl;
+    ensure(std::abs(drift) < .001 && most < .002f, "The history does not settle");
+}
 // The lamp changes at once while the camera moves. The image must follow the
 // samples of the frame, not the examples and the samples of the former light.
 void lighting(Headless& device) {
@@ -821,7 +917,7 @@ void offline(Headless& device, const char* snapshot, const char* block, const ch
 }
 int main(int argc, char** argv) try {
     ensure(argc >= 2 && argc <= 5 && argv[1][0],
-           "Specify device filter [light | frames | snapshot.cyndl train.bin [bounds.txt]]");
+           "Specify device filter [light | frames | history | memory | snapshot.cyndl train.bin [bounds.txt]]");
     Headless device(argv[1]);
     std::cout << device.context().capabilities().deviceName << std::endl;
     if (argc >= 4) {
@@ -830,8 +926,11 @@ int main(int argc, char** argv) try {
     }
     if (argc == 3) {
         const std::string part = argv[2];
-        ensure(part == "light" || part == "frames" || part == "history", "Unknown test");
-        part == "light" ? lighting(device) : part == "frames" ? inFlight(device) : history(device);
+        const std::pair<std::string_view, void (*)(Headless&)> parts[] = {
+            {"light", lighting}, {"frames", inFlight}, {"history", history}, {"memory", memory}};
+        const auto* found = std::ranges::find(parts, part, [](const auto& p) { return p.first; });
+        ensure(found != std::end(parts), "Unknown test");
+        found->second(device);
         std::cout << "OK" << std::endl;
         return 0;
     }

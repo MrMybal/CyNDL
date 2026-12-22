@@ -67,6 +67,7 @@ if(CYNDL_BUILD_TESTS)
             add_test(NAME quality-vk-light COMMAND cyndl-tests-quality-vk ${CYNDL_TEST_DEVICE} light)
             add_test(NAME quality-vk-frames COMMAND cyndl-tests-quality-vk ${CYNDL_TEST_DEVICE} frames)
             add_test(NAME quality-vk-history COMMAND cyndl-tests-quality-vk ${CYNDL_TEST_DEVICE} history)
+            add_test(NAME quality-vk-memory COMMAND cyndl-tests-quality-vk ${CYNDL_TEST_DEVICE} memory)
         endif()
     endif()
     # The trainer test needs PyTorch. Skip it where the interpreter has none.

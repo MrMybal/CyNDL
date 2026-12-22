@@ -48,7 +48,7 @@ RTX 3090, 1920×1080, 512 chemins par pixel pour la référence, qui garde donc 
 | CyNDL, 30 images après un réseau vierge | 10,5 % | 27,0 dB | 0,99 | |
 | CyNDL, 600 images | 4,4 % | 29,2 dB | 0,98 | 10 ms |
 
-Le temps est celui de l'image entière, dont 0,1 ms pour le ciel et les vecteurs de mouvement de Cyveyl. Avec Cyveyl 2.5, qui calculait aussi son propre éclairage, l'image prenait 16 à 20 ms. Mémoire GPU : 1,2 Go.
+Le temps est celui de l'image entière, dont 0,1 ms pour le ciel et les vecteurs de mouvement de Cyveyl. Avec Cyveyl 2.5, qui calculait aussi son propre éclairage, l'image prenait 16 à 20 ms. Mémoire GPU : 1,0 Go.
 
 ## Limites
 

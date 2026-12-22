@@ -18,6 +18,8 @@ struct QParams {
 };
 static_assert(sizeof(QParams) == 128);
 constexpr uint cacheSize = 65536;
+// Strides of History and PackedStatistics in quality.slang.
+constexpr uint historyBytes = 48, statisticsBytes = 16;
 // Passes of the regional comparison of the correction, and the strides of
 // CellMeans, CellKey, CellPacked, CellStat and CellResult in quality.slang.
 constexpr uint gatePasses = 3;
@@ -56,6 +58,8 @@ struct VkQualitySession::Impl {
         VkQueryPool queries = VK_NULL_HANDLE;
         uint stamps = 0;
         Vector<vk::GpuBuffer> retired;
+        vk::GpuBuffer demand; // the predictions its last frame asked for
+        bool counted = false;
     };
     Vector<Slot> slots;
     uint current = 0;
@@ -71,6 +75,27 @@ struct VkQualitySession::Impl {
         auto& s = slots[current];
         if (profiling)
             ctx.table().vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.queries, s.stamps++);
+    }
+    // Predictions that the inference buffers hold, and the most that a finished
+    // frame asked for at Half or Quarter.
+    uint evaluated = 0, needed = 0;
+    // At reduced resolution the buffers hold the low-resolution points and a
+    // margin for the pixels that no point can light. How many there are depends
+    // on the scene: the buffers grow before a frame needs all of them.
+    void fitInference(uint n, uint low) {
+        uint want = n;
+        if (low < n) {
+            want = std::min(n, low + std::max(n / 8, 16384u));
+            if (needed > evaluated - evaluated / 10)
+                want = std::max(want, std::min(n, needed + needed / 4));
+        }
+        if (want <= evaluated)
+            return;
+        evaluated = want;
+        replace(inputs, uint64_t(want) * 60);
+        // The training also keeps its gradients in the outputs.
+        for (uint k = 0; k < cfg.count(); ++k)
+            replace(outputs[k], uint64_t(std::max(want, trainCapacity)) * 4 * nets[k].outputDim());
     }
     // Earlier frames may still read the buffer that this one replaces.
     void replace(vk::GpuBuffer& old, uint64_t bytes) {
@@ -100,21 +125,26 @@ struct VkQualitySession::Impl {
             info.maxTrainBatchSize = batch;
             info.maxFramesInFlight = frameSlots;
             nets[k] = take(vk::VkNetwork::create(ctx, info));
-            outputs[k] = alloc(n, 4 * info.config.mlp.outputDim);
             labels[k] = alloc(batch, 4 * info.config.mlp.outputDim);
         }
         if (!cfg.separate) {
             outputs[1] = alloc(1, 4);
             labels[1] = alloc(1, 4);
         }
-        inputs = alloc(n, 60);
+        // The inference buffers follow the resolution of the first frame.
+        need(n * 60ull <= ctx.limits().maxStorageBufferRange, "Quality storage range exceeded");
+        for (auto& s : slots) {
+            const uint none = 0;
+            s.demand = buffer(ctx, 4, true);
+            check(s.demand.uploadHost(&none, 4));
+        }
         trainX = alloc(batch, 60);
         replay = alloc(cacheSize, 24 * sizeof(float));
-        prev = alloc(n, 84);
-        next = alloc(n, 84);
+        prev = alloc(n, historyBytes);
+        next = alloc(n, historyBytes);
         if (cfg.guided) {
-            statistics[0] = alloc(n, 24);
-            statistics[1] = alloc(n, 24);
+            statistics[0] = alloc(n, statisticsBytes);
+            statistics[1] = alloc(n, statisticsBytes);
         }
         indices = alloc(n, 4);
         count = alloc(1, 4);
@@ -262,6 +292,12 @@ void VkQualitySession::beginFrame(uint slot) {
             out[i] = float(double(t[i + 1] - t[i]) * p->ctx.capabilities().timestampPeriodNs * 1e-6);
     }
     s.stamps = 0;
+    if (s.counted) {
+        uint asked = 0;
+        check(s.demand.downloadHost(&asked, 4));
+        p->needed = std::max(p->needed, asked);
+        s.counted = false;
+    }
     p->arena.beginFrame(slot);
     for (uint i = 0; i < config().count(); ++i)
         network(i).beginFrame(slot);
@@ -337,6 +373,7 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
     const auto displacement = p->displacement(f.displacement, n);
     p->validate(f.hdr, uint64_t(n) * sizeof(Pixel));
     p->validate(f.radiance, uint64_t(n) * sizeof(Radiance));
+    p->fitInference(n, low);
     // The oldest examples go first. After a full change none remains, and the
     // next ones wait until the predictions they save have followed the light.
     p->stored = uint(float(p->stored) * (1.f - f.lightingChange));
@@ -402,7 +439,15 @@ void VkQualitySession::recordLighting(VkCommandBuffer cmd, const QualityFrame& f
         if (pc.scale == 1)
             check(network(i).recordInfer(cmd, x, y, n, useEma));
         else
-            check(network(i).recordInferIndirect(cmd, x, y, p->count.slice(), n, useEma));
+            check(network(i).recordInferIndirect(cmd, x, y, p->count.slice(), p->evaluated, useEma));
+    }
+    if (pc.scale != 1) {
+        auto& slot = p->slots[p->current];
+        const VkBufferCopy all{0, 0, 4};
+        p->ctx.barrierAllComputeTransfer(cmd);
+        p->ctx.table().vkCmdCopyBuffer(cmd, p->count.handle(), slot.demand.handle(), 1, &all);
+        p->ctx.barrierToHost(cmd);
+        slot.counted = true;
     }
     p->stamp(cmd);
     p->run(cmd, p->resolve, pc, n,

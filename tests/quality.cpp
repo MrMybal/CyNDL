@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <cyndl/quality.hpp>
+#include <bit>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -35,8 +36,35 @@ void samePlace() {
         test(qSamePlace(d, {0, 1, 0}, normalize({0, 1.7f, -z}), 2.5f * z / 1080), "Fixed floor not found again");
     }
 }
+float fromHalf(uint h) {
+    return h < 0x400u ? float(h) / 16777216.f : std::bit_cast<float>((h + 0x1c000u) << 13);
+}
+// The history is kept on 48 bytes.
+void packing() {
+    for (float v = 1e-7f; v < 65504; v *= 1.0137f)
+        test(std::abs(fromHalf(qHalf(v)) - v) <= std::max(v / 2048, 3e-8f), "Half float");
+    test(qHalf(0) == 0 && qHalf(-1) == 0 && fromHalf(qHalf(1e9f)) == 65504 && fromHalf(qHalf(1)) == 1, "Half range");
+    for (float target : {.7301f, 3.f, 1e-5f, 0.f})
+        for (float start : {1.f, 0.f, 50.f}) {
+            float kept = start;
+            for (int k = 0; k < 2000; ++k)
+                kept = fromHalf(qSettled(target + (kept - target) * .94f, kept, target));
+            test(kept == fromHalf(qHalf(target)), "The blend stops before its target");
+        }
+    for (int i = 0; i < 4000; ++i) {
+        const float z = 1 - 2 * (float(i) + .5f) / 4000, r = std::sqrt(1 - z * z), a = 2.39996323f * float(i);
+        const Vec3 v{r * std::cos(a), r * std::sin(a), z}, e = qUnpackUnit(qPackUnit(v)) - v;
+        test(dot(e, e) < 1e-8f && qPackUnit(v) != 0xffffffffu, "Unit vector");
+    }
+    for (Vec3 v : {Vec3{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {-1, 0, 0}, {0, -1, 0}, {0, 0, -1}}) {
+        const Vec3 e = qUnpackUnit(qPackUnit(v)) - v;
+        test(dot(e, e) == 0, "Axis");
+    }
+    test(qSurfaceIds(3, 7) != qSurfaceIds(7, 3) && qSurfaceIds(3, 65536 + 7) != qSurfaceIds(3, 7), "Surface numbers");
+}
 int main() try {
     samePlace();
+    packing();
     {
         QualitySurface surface{};
         surface.g.depth = 1;
