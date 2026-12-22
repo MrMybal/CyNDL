@@ -108,6 +108,24 @@ void csCyndlSurface(uint3 tid : SV_DispatchThreadID) {
     p.surfaces[i] = a;
 }
 
+// As the transparency passes of Cyveyl choose their surfaces.
+bool seeThrough(GpuMaterial m) {
+    return m.diffuseAndSubsurface.y > .01f || (m.surfaceFlags & 4u) != 0u;
+}
+
+// The visible surface of a pixel. What Cyveyl draws over it later is skipped.
+RtSurfaceHit traceVisible(FrameParams p, uint2 pixel, float3 dir) {
+    bool opaque = !seeThrough(p.materials[p.surfaces[pixel.y * p.width + pixel.x].material]);
+    float from = 1e-4f * kUnitsPerMetre;
+    RtSurfaceHit hit;
+    for (uint layer = 0; layer < 16; ++layer) {
+        hit = traceClosestHit(p.tlas, 0.f, dir, from, 1e6f * kUnitsPerMetre, p.rtMeshes, p.rtInstances, p.materials);
+        if (!opaque || !hit.hit || !seeThrough(p.materials[hit.materialIndex])) break;
+        from = hit.t * (1.f + 1e-5f) + 1e-4f * kUnitsPerMetre;
+    }
+    return hit;
+}
+
 struct Traced {
     bool hit;
     float3 emission;
@@ -130,8 +148,12 @@ Traced trace(FrameParams p, uint2 pixel, inout RngState rng) {
     bool hasSun = lightsIncludeSun(p.lights, p.lightCount);
 
     for (uint bounce = 0; bounce < p.bounces; ++bounce) {
-        RtSurfaceHit hit = traceClosestHit(p.tlas, origin, dir, 1e-4f * kUnitsPerMetre, 1e6f * kUnitsPerMetre,
-                                           p.rtMeshes, p.rtInstances, p.materials);
+        RtSurfaceHit hit;
+        if (bounce == 0)
+            hit = traceVisible(p, pixel, dir);
+        else
+            hit = traceClosestHit(p.tlas, origin, dir, 1e-4f * kUnitsPerMetre, 1e6f * kUnitsPerMetre, p.rtMeshes,
+                                  p.rtInstances, p.materials);
         if (bounce > 0 && !inMedium) {
             for (uint k = 0; k < p.lightCount; ++k) {
                 GpuLight l = p.lights[k];

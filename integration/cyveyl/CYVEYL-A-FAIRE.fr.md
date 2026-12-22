@@ -1,5 +1,7 @@
 # Cyveyl : deux modifications à faire
 
+> **Fait dans Cyveyl 2.6.0** (commits `45867f6` et `52b04c3`). Ce document est gardé pour ses mesures et ses annexes.
+
 Ce document s'adresse à l'agent qui met à jour Cyveyl (`../Cyveyl`). Il se suffit à lui-même.
 
 Il vient d'un prototype où [CyNDL](README.fr.md) calcule l'éclairage opaque de Cyveyl par une extension de rendu, sans modifier Cyveyl. Deux points sont apparus :

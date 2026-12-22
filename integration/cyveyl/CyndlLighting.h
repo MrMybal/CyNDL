@@ -26,13 +26,15 @@ struct CyveylLightingOptions {
     uint seed = 42;
 };
 
-// Replaces the opaque lighting of Cyveyl with CyNDL. Register it with
-// Renderer::registerExtension(). It works over RenderMode::RasterPure with
-// enableDdgi, the cheapest mode that prepares the scene for rays, and over
-// RenderMode::Hybrid. The other modes keep their lighting.
-//
-// Cyveyl still computes its own lighting first, since it has no switch for it.
-// Turn off its shadows and GTAO, which only add to that cost.
+// Replaces the opaque lighting of Cyveyl (2.6 or later) with CyNDL. Register it
+// with Renderer::registerExtension(), then set in RenderSettings:
+//   mode = a raster mode or Hybrid (the path traced modes keep their lighting)
+//   enableOpaqueLighting = false, so that Cyveyl does not light the same surfaces
+//   enableRayScene = true, for the rays CyNDL learns from
+//   enableSsr = false, its reflections would be added to those of CyNDL
+// Transparent surfaces, fog and post-processing stay Cyveyl's. Set
+// enableOpaqueLighting back to true when `enabled` is false: surfaces are black
+// otherwise.
 class CyveylLighting final : public cyveyl::renderer::IRenderExtension {
   public:
     explicit CyveylLighting(CyveylLightingOptions options);
@@ -64,7 +66,7 @@ class CyveylLighting final : public cyveyl::renderer::IRenderExtension {
 
     [[nodiscard]] std::string_view getName() const noexcept override { return "CyNDL"; }
     [[nodiscard]] cyveyl::renderer::RenderStageMask getSupportedStages() const noexcept override {
-        return cyveyl::renderer::RenderStageMask::TransparentAndVolumetric;
+        return cyveyl::renderer::RenderStageMask::OpaqueLighting;
     }
     [[nodiscard]] cyveyl::Status onRegister(cyveyl::renderer::ExtensionContext&) override;
     void onUnregister() override;

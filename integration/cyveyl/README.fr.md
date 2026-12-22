@@ -1,6 +1,6 @@
 # CyNDL dans Cyveyl
 
-Prototype : CyNDL calcule l'éclairage opaque de [Cyveyl](https://github.com/MrMybal/Cyveyl) 2.5 par une extension de rendu. Cyveyl est seulement lu : ni ses sources ni son dossier ne changent.
+Prototype : CyNDL calcule l'éclairage opaque de [Cyveyl](https://github.com/MrMybal/Cyveyl) 2.6 par une extension de rendu. Cyveyl est seulement lu : ni ses sources ni son dossier ne changent.
 
 ## Compiler et lancer
 
@@ -28,9 +28,12 @@ auto needs = cyndl::CyveylLighting::request(desc); // à garder autant que le de
 // ... créer le device et le renderer ...
 cyndl::CyveylLighting lighting({.origin = centre, .bounds = {{-20, -20, -2}, {20, 20, 8}}});
 renderer.registerExtension(&lighting, 0);
-settings.mode = cyveyl::renderer::RenderMode::RasterPure;
-settings.enableDdgi = true; // Cyveyl ne prépare les rayons du mode raster qu'avec le DDGI
+settings.mode = cyveyl::renderer::RenderMode::RasterPure; // ou RasterForward, ou Hybrid
+settings.enableOpaqueLighting = false; // CyNDL éclaire les surfaces opaques à la place
+settings.enableRayScene = true;        // les rayons dont CyNDL apprend
 ```
+
+La transparence, le brouillard et les effets d'image restent ceux de Cyveyl et passent par-dessus. Laissez `enableSsr` coupé : ses reflets s'ajouteraient à ceux de CyNDL. Si vous coupez CyNDL avec `lighting.enabled = false`, remettez `enableOpaqueLighting` à `true`, sinon les surfaces sont noires.
 
 L'origine est en centimètres, la boîte en mètres autour d'elle. Les changements de lampes et de ciel sont détectés. Après une coupe de caméra, appelez `cut()`.
 
@@ -40,16 +43,16 @@ RTX 3090, 1920×1080, 512 chemins par pixel pour la référence, qui garde donc 
 
 | Image fixe | Erreur | Image affichée | Lumière totale | GPU |
 |---|---:|---:|---:|---:|
-| Hybrid + DDGI | 21,7 % | 22,8 dB | 0,79 | 13 ms |
-| Path tracer temps réel (ReSTIR, SVGF) | 6,2 % | 28,0 dB | 0,95 | 23 à 26 ms |
+| Hybrid + DDGI | 21,7 % | 22,8 dB | 0,79 | 12 ms |
+| Path tracer temps réel (ReSTIR, SVGF) | 5,1 % | 29,2 dB | 0,96 | 24 ms |
 | CyNDL, 30 images après un réseau vierge | 14,8 % | 25,8 dB | 0,97 | |
-| CyNDL, 600 images | 7,2 % | 28,4 dB | 0,98 | 16 à 20 ms |
+| CyNDL, 600 images | 7,3 % | 28,4 dB | 0,98 | 9 à 10 ms |
 
-CyNDL prend 10 à 12 ms de ces 16 à 20 ms. Le reste est surtout l'éclairage de Cyveyl, calculé puis remplacé. Mémoire GPU : 1,1 Go.
+Le temps est celui de l'image entière, dont 0,1 ms pour le ciel et les vecteurs de mouvement de Cyveyl. Avec Cyveyl 2.5, qui calculait aussi son propre éclairage, l'image prenait 16 à 20 ms. Mémoire GPU : 1,1 Go.
 
 ## Limites
 
-- Quand une lampe s'éteint ou s'allume, l'image suit dès la première image mais reste tachée environ une demi-seconde : 20 à 25 dB sur les images 5 à 30, 26 dB après 120.
+- Quand une lampe s'éteint ou s'allume, l'image suit dès la première image mais reste tachée environ une demi-seconde : 20 à 25 dB sur les images 5 à 30, 25 à 26 dB après 120.
 - Les reflets des surfaces presque miroir sont flous.
 - La peau, les surfaces translucides et la végétation n'ont pas été essayées.
-- Cyveyl n'a pas de réglage pour ne pas calculer son propre éclairage. C'est le seul ajout qui lui serait utile, pour 6 à 8 ms.
+- Le rendu stéréo garde l'éclairage de Cyveyl.

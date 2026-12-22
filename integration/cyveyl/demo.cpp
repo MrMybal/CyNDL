@@ -7,7 +7,8 @@
 // Options: --size 1920x1080  --paths 512  --out folder  --flight 1  --points 4096
 //          --correction 4096  --scale 1|2|4  --frames 600  --seed 42
 //          --clamp 64
-//          --cyndl (skips Cyveyl's own modes)  --hybrid (CyNDL over that mode)
+//          --cyndl (skips Cyveyl's own modes)  --mode raster|forward|hybrid (under CyNDL)
+//          --glass cyndl|refraction|wboit (who draws the glass sphere)
 //          --validation
 #include "CyndlLighting.h"
 
@@ -28,9 +29,10 @@ using cyskalyr::DVec3;
 namespace {
 
 struct Options {
-    std::string mode = "still", out;
+    std::string mode = "still", out, glass = "cyndl";
     u32 width = 1920, height = 1080, paths = 512, flight = 1, frames = 600;
-    bool validation = false, only = false, hybrid = false;
+    bool validation = false, only = false;
+    renderer::RenderMode under = renderer::RenderMode::RasterPure;
     cyndl::CyveylLightingOptions light;
 };
 
@@ -279,13 +281,13 @@ struct App {
         s.ddgiProbeSpacing = 95;
         return s;
     }
-    // The mode under CyNDL. Rasterized with DDGI is the cheapest that has rays:
-    // its lighting is replaced, so it is reduced to the least.
+    // The mode under CyNDL.
     renderer::RenderSettings base() const {
-        if (o.hybrid) return settings(renderer::RenderMode::Hybrid);
-        auto s = settings(renderer::RenderMode::RasterPure);
-        s.enableDdgi = true;
-        s.enableShadows = s.enableLocalShadows = s.enableClusteredLights = s.enableScreenSpaceRefraction = false;
+        auto s = settings(o.under);
+        s.enableOpaqueLighting = false;
+        s.enableRayScene = true;
+        s.enableScreenSpaceRefraction = o.glass == "refraction";
+        s.enableWboit = o.glass == "wboit";
         return s;
     }
     void frame(const renderer::RenderSettings& s, bool time = false) {
@@ -526,10 +528,6 @@ int main(int argc, char** argv) {
             o.only = true;
             continue;
         }
-        if (k == "--hybrid") {
-            o.hybrid = true;
-            continue;
-        }
         if (k == "--validation") {
             o.validation = true;
             continue;
@@ -541,6 +539,12 @@ int main(int argc, char** argv) {
             if (std::sscanf(v, "%ux%u", &o.width, &o.height) != 2) fail("size, as 1920x1080");
         } else if (k == "--paths") o.paths = std::max(8u, n);
         else if (k == "--out") o.out = v;
+        else if (k == "--mode") {
+            using M = renderer::RenderMode;
+            const std::map<std::string, M> modes{{"raster", M::RasterPure}, {"forward", M::RasterForward}, {"hybrid", M::Hybrid}};
+            if (!modes.count(v)) fail("mode, as raster, forward or hybrid");
+            o.under = modes.at(v);
+        } else if (k == "--glass") o.glass = v;
         else if (k == "--flight") o.flight = n;
         else if (k == "--points") o.light.points = n;
         else if (k == "--correction") o.light.correction = n;

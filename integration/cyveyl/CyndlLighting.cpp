@@ -248,11 +248,8 @@ float CyveylLighting::measureChange(const cyveyl::scene::GpuScene& scene) {
 
 Status CyveylLighting::recordPasses(renderer::RenderStage stage, graph::RenderGraph& rg,
                                     const renderer::FrameBlackboard& bb) {
-    if (stage != renderer::RenderStage::TransparentAndVolumetric || !enabled || bb.isStereo) return Status::ok();
-    // The path traced modes light the scene in their own way.
-    const auto mode = bb.activeMode;
-    if ((mode != renderer::RenderMode::Hybrid && mode != renderer::RenderMode::RasterPure) ||
-        !bb.visibilityBuffer.valid() || !bb.hdrColorTarget.valid() || !bb.rtScene ||
+    if (stage != renderer::RenderStage::OpaqueLighting || !enabled || bb.isStereo) return Status::ok();
+    if (!bb.visibilityBuffer.valid() || !bb.hdrColorTarget.valid() || !bb.rtScene ||
         bb.tlasBindlessIndex == kInvalidBindlessIndex)
         return Status::ok();
     const Extent size{bb.renderExtent.width, bb.renderExtent.height};
