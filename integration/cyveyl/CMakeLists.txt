@@ -21,7 +21,7 @@ if(inside)
 endif()
 
 set(CYVEYL_RUNTIME_SLANGC OFF CACHE BOOL "" FORCE)
-find_package(Cyprisme 0.8 CONFIG REQUIRED) # its imported targets are only visible from here
+find_package(Cyprisme 0.9 CONFIG REQUIRED) # its imported targets are only visible from here
 add_subdirectory("${CYVEYL_DIR}" cyveyl EXCLUDE_FROM_ALL)
 include("${CYVEYL_DIR}/cmake/SlangShaders.cmake")
 
