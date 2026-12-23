@@ -1,6 +1,6 @@
 # Cyveyl : deux modifications à faire
 
-> **Fait dans Cyveyl 2.6.0** (commits `45867f6` et `52b04c3`). Ce document est gardé pour ses mesures et ses annexes.
+> **Fait dans Cyveyl 2.6.0** (commits `564fbd0` et `7e61af9`). Ce document est gardé pour ses mesures et ses annexes.
 
 Ce document s'adresse à l'agent qui met à jour Cyveyl (`../Cyveyl`). Il se suffit à lui-même.
 
@@ -11,7 +11,7 @@ Il vient d'un prototype où [CyNDL](README.fr.md) calcule l'éclairage opaque de
 
 Les deux sont indépendantes : faites deux commits. La 2 est la plus courte et corrige un défaut visible, commencez par elle.
 
-Les numéros de ligne valent pour Cyveyl 2.5.0, commit `28a714f`. Les mesures viennent d'une seule scène et d'une seule carte (RTX 3090).
+Les numéros de ligne valent pour Cyveyl 2.5.0, commit `dc42a62`. Les mesures viennent d'une seule scène et d'une seule carte (RTX 3090).
 
 ## 1. Ne pas calculer l'éclairage opaque
 

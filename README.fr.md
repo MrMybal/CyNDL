@@ -78,6 +78,8 @@ cmake -S . -B build/vk -G Ninja -DCMAKE_BUILD_TYPE=Release -DCYNDL_ENABLE_VULKAN
 cmake --build build/vk --target cyndl_vk --parallel 2
 ```
 
+Le [prototype pour Cyveyl](integration/cyveyl/README.fr.md) utilise les sources de Cyveyl 2.7 et le paquet Cyprisme 0.9 pour calculer l’éclairage opaque.
+
 Ouvrez [Documentation.html](Documentation/Documentation.html#/fr/overview) depuis la copie locale en conservant le dossier `DocData` à côté. GitHub affiche le code HTML. Le lecteur hors ligne comprend un [exemple C++](Documentation/Documentation.html#/fr/quickstart/example), un [guide Vulkan](Documentation/Documentation.html#/fr/vulkan/record) et une [comparaison interactive](Documentation/Documentation.html#/fr/overview/compare).
 
 ---

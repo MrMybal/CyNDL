@@ -1,8 +1,10 @@
 # CyNDL dans Cyveyl
 
-Prototype : CyNDL calcule l'éclairage opaque de [Cyveyl](https://github.com/MrMybal/Cyveyl) 2.6 par une extension de rendu. Cyveyl est seulement lu : ni ses sources ni son dossier ne changent.
+Prototype : CyNDL calcule l'éclairage opaque de [Cyveyl](https://github.com/MrMybal/Cyveyl) 2.7 par une extension de rendu. Cyveyl est seulement lu : ni ses sources ni son dossier ne changent.
 
 ## Compiler et lancer
+
+Installez le paquet CMake Cyprisme 0.9 depuis [Cyprism](https://github.com/MrMybal/Cyprism). Le projet utilise le dossier voisin `../Cyprism/build/install` par défaut. Pour choisir une autre installation, passez `-DCYPRISME_PREFIX=<dossier>` à CMake.
 
 Depuis une invite « x64 Native Tools » de Visual Studio, avec Ninja. Le dossier de compilation doit être hors de celui de Cyveyl. Essayé avec Slang 2026.19 pour Cyveyl et 2026.23.1 pour CyNNL.
 

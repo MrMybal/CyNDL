@@ -2,10 +2,12 @@
 
 Le 19 décembre 2026, deux modèles distincts ont été entraînés sur la NVIDIA L4 du notebook **CyMotion**. Le pilote local RayXel sur RTX 3090 a chargé et rendu les deux fichiers Quality v5 en modes figé et Hybrid. Pour ces deux éclairages fixes, je recommande le modèle figé. Il conserve le gain dès la première image et évite les mises à jour en ligne. L’intégration permanente relève de l’[agent RayXel](rayxel-game.fr.md). Son dépôt est resté en lecture seule.
 
+Les chemins du tableau sont relatifs au dossier de ce guide. Les poids, les points de reprise et les mesures sont des fichiers locaux produits par les essais. Ils ne sont pas distribués avec les sources.
+
 | Scène | Poids v5 | Checkpoint de reprise | Comparateur autonome |
 |---|---|---|---|
-| Sponza Colorful Curtains | [Étape 4 000](../results/game/sponza/selected-v1/model.cyndl) | [Étape 4 000](../results/game/sponza/step4000/resume.pt) | [Sponza](../results/game/sponza/Sponza.html) |
-| Jungle Ruins, pyramide | [Étape 3 700](../results/game/jungle/selected-v1/model.cyndl) | [Étape 4 000](../results/game/jungle/step4000/resume.pt) | [Jungle](../results/game/jungle/Jungle.html) |
+| Sponza Colorful Curtains | Étape 4 000 (`../results/game/sponza/selected-v1/model.cyndl`) | Étape 4 000 (`../results/game/sponza/step4000/resume.pt`) | Sponza (`../results/game/sponza/Sponza.html`) |
+| Jungle Ruins, pyramide | Étape 3 700 (`../results/game/jungle/selected-v1/model.cyndl`) | Étape 4 000 (`../results/game/jungle/step4000/resume.pt`) | Jungle (`../results/game/jungle/Jungle.html`) |
 
 Ce tableau et les sections plus bas décrivent la première livraison, conservée dans `selected-v1`. Les dossiers `selected` contiennent désormais les poids de la révision ci-dessous.
 
@@ -360,7 +362,7 @@ La reprojection compare la variation du résidu face au path tracing après reje
 
 **Limites.** La réduction du scintillement est modeste sur les pixels retenus. Le fond noir et les feuillages de Jungle réduisent fortement la couverture. Les marches de la pyramide présentent encore des ombres trop claires. Les références PT restent bruitées. Sur trois contrôles indépendants à 256 spp en 96 × 96, la MAE HDR entre deux graines varie de 0,00612 à 0,00649 sur Sponza et de 0,00104 à 0,00154 sur Jungle. Ces contrôles ne donnent pas un seuil de significativité à 640 × 640. Les variations de soleil et le transfert entre scènes restent à étudier.
 
-Sans stabilisation, le figé conserve à l’image 120 un PSNR de 28,81 dB contre 26,30 en ligne pour Sponza et de 26,76 contre 25,89 pour Jungle. Les détails avec et sans stabilisation figurent dans [les mesures Sponza](../results/game/sponza/hd/comparison.json) et [les mesures Jungle](../results/game/jungle/hd/comparison.json).
+Sans stabilisation, le figé conserve à l’image 120 un PSNR de 28,81 dB contre 26,30 en ligne pour Sponza et de 26,76 contre 25,89 pour Jungle. Les détails avec et sans stabilisation figurent dans les mesures Sponza (`../results/game/sponza/hd/comparison.json`) et les mesures Jungle (`../results/game/jungle/hd/comparison.json`).
 
 ## Coût du rendu
 
@@ -375,7 +377,7 @@ Médianes de trois moyennes calculées sur les images 6 à 120, sans lecture des
 | Jungle | Figé | 1,594 | 2,703 | 370,0 | 355,0 |
 | Jungle | Hybrid | 2,852 | 5,029 | 198,8 | 188,5 |
 
-Un second essai isole l’inférence. Le témoin apprend en ligne pendant 120 images, puis rejoue le parcours avec ses poids verrouillés. Sur Sponza, sa passe CyNDL coûte 1,996 ms contre 1,926 ms avec les poids L4 figés. Sur Jungle, elle coûte 1,649 ms contre 1,594 ms. Les plages des répétitions se recouvrent. Aucune hausse mesurée de la médiane face à ce témoin, sans garantie sur d’autres scènes. Des poids aléatoires verrouillés dès le départ donnent 1,762 ms et 1,428 ms dans la première série. Ils ne produisent pas un éclairage appris. Voir [les séries Sponza](../results/game/sponza/hd/timings.json) et [Jungle](../results/game/jungle/hd/timings.json).
+Un second essai isole l’inférence. Le témoin apprend en ligne pendant 120 images, puis rejoue le parcours avec ses poids verrouillés. Sur Sponza, sa passe CyNDL coûte 1,996 ms contre 1,926 ms avec les poids L4 figés. Sur Jungle, elle coûte 1,649 ms contre 1,594 ms. Les plages des répétitions se recouvrent. Aucune hausse mesurée de la médiane face à ce témoin, sans garantie sur d’autres scènes. Des poids aléatoires verrouillés dès le départ donnent 1,762 ms et 1,428 ms dans la première série. Ils ne produisent pas un éclairage appris. Voir les séries Sponza (`../results/game/sponza/hd/timings.json`) et Jungle (`../results/game/jungle/hd/timings.json`).
 
 ## Contrôles de conversion
 
